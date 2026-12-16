@@ -614,13 +614,14 @@
     }
   }
   function checklist(j) {
-    const count = j.steps.filter((s) => s.status === "completed").length;
+    const rows = j.checklist ?? j.steps;
+    const count = rows.filter((s) => s.status === "completed").length;
     const bar = node("progress");
-    bar.max = j.steps.length;
+    bar.max = rows.length;
     bar.value = count;
     bar.setAttribute("aria-label", "Completed steps");
     const list = identify(node("ol"), "steps");
-    for (const step of j.steps) {
+    for (const step of rows) {
       const mark = node("span", "marker");
       if (step.status === "completed") {
         mark.append(icon("m5 12 4 4 10-10"));
@@ -638,12 +639,31 @@
       make(
         "div",
         "obj-row",
-        node("h4", "", "Checklist"),
+        node("h4", "", j.checklist ? "Live checklist" : "Work plan"),
         bar,
-        node("span", "obj-caption", count + " of " + j.steps.length),
+        node("span", "obj-caption", count + " of " + rows.length),
       ),
       list,
     );
+    if (j.checklist) {
+      const work = make(
+        "details",
+        "obj-history",
+        node("summary", "", "Original work plan"),
+      );
+      const items = node("ol");
+      for (const step of j.steps) {
+        const item = node(
+          "li",
+          step.status === "active" ? "in_progress" : step.status,
+          step.title,
+        );
+        item.setAttribute("aria-label", step.title + " · " + step.status);
+        items.append(item);
+      }
+      work.append(items);
+      content.append(work);
+    }
   }
   function timing(j) {
     const f = j.forecast;
@@ -852,6 +872,7 @@
           j.phase,
           j.used,
           j.steps,
+          j.checklist,
           j.result,
           j.detail,
           j.commit,

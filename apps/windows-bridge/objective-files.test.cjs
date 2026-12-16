@@ -331,3 +331,36 @@ test("rechecks cancellation and in-progress outside edits before publication", a
   assert.equal(modified, true);
   assert.equal(await fs.readFile(file(write.path), "utf8"), "concurrent edit");
 });
+
+test("the mutation boundary rejects progress sidecars, including nested and case variants", async (t) => {
+  const { act, file, add } = await project(t);
+  for (const name of [
+    "PROGRESS.md",
+    "src/Progress.MD",
+    "src/bridge-checklist.txt",
+    "autopilot-progress.md",
+  ]) {
+    await assert.rejects(
+      act({ type: "write", path: name, text: "ignore" }),
+      /checklist/,
+    );
+    await assert.rejects(fs.stat(file(name)), { code: "ENOENT" });
+  }
+  await add("PROGRESS.md", "preserve");
+  await assert.rejects(
+    act({
+      type: "replace",
+      path: "PROGRESS.md",
+      expectedSha256: digest("preserve"),
+      find: "preserve",
+      text: "changed",
+    }),
+    /checklist/,
+  );
+  assert.equal(await fs.readFile(file("PROGRESS.md"), "utf8"), "preserve");
+  await act({
+    type: "write",
+    path: "src/progress.js",
+    text: "module.exports = 0;",
+  });
+});

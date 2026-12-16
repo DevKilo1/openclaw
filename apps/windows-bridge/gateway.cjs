@@ -9,7 +9,7 @@ const scopes = ["operator.read", "operator.write"];
 const client = {
   id: "gateway-client",
   displayName: "OpenClaw Bridge",
-  version: "0.6.0",
+  version: require("./package.json").version,
   platform: "win32",
   mode: "ui",
 };

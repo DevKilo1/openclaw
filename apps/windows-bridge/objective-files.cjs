@@ -12,6 +12,14 @@ const toolInstructions = [
   'Read and write grants: {"type":"write","path":"file.txt","text":"new content"} creates in an existing directory. For existing files read first, then include expectedSha256 from that read. Prefer {"type":"replace","path":"file.txt","expectedSha256":"...","find":"unique literal","text":"replacement"}.',
 ].join("\n");
 
+function progressFile(name) {
+  return (
+    typeof name === "string" &&
+    /^(?:(?:bridge|autopilot|task|objective|work)[-_ ]*)?(?:progress(?:[-_ ]*(?:report|log|tracker|checklist))?|check[-_ ]?list)(?:\.(?:md|markdown|txt|json))?$/iu.test(
+      name.split("/").at(-1),
+    )
+  );
+}
 const maxBytes = 1024 * 1024;
 const pageSize = 8000;
 const activeWrites = new Set();
@@ -410,6 +418,10 @@ async function performFile({
       (folder && name === ".") || validPath(name),
       "Invalid or protected project path.",
     );
+    check(
+      !edit || !progressFile(name),
+      "Bridge maintains the live checklist. Do not write a progress file.",
+    );
     const offset = action.offset ?? 0;
     check(
       Number.isSafeInteger(offset) && offset >= 0 && offset <= maxBytes,
@@ -443,4 +455,10 @@ async function performFile({
   }
 }
 
-module.exports = { performFile, toolInstructions, inspectFile, validPath };
+module.exports = {
+  performFile,
+  toolInstructions,
+  inspectFile,
+  validPath,
+  progressFile,
+};

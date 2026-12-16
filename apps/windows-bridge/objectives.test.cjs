@@ -29,7 +29,8 @@ function fixture(t) {
   const install = path.join(temp, "program"),
     profile = path.join(temp, "profile");
   const calls = [],
-    replies = [];
+    replies = [],
+    saved = [];
   for (const folder of [
     workspace,
     install,
@@ -63,6 +64,9 @@ function fixture(t) {
     memories = memoryService({ root, files: __dirname });
     const store = memories.jobStorage;
     memories.jobStorage = async (op, value) => {
+      if (op === "save") {
+        saved.push(structuredClone(value));
+      }
       if (op === "save" && value.phase === "blocked") {
         await state.onBlocked?.();
       }
@@ -118,6 +122,7 @@ function fixture(t) {
     state,
     calls,
     replies,
+    saved,
     create,
     dispatch,
     phase,
@@ -239,6 +244,9 @@ test("denied access stays denied and malformed model output is bounded", async (
     action("write", { path: "forbidden.txt", text: "x" }),
     "bad",
     action("exec", { command: "bad" }),
+    "bad",
+    "bad",
+    "bad",
   );
   const { id } = await f.create();
   await f.phase(id, "approval");
@@ -308,9 +316,13 @@ test("serial execution, pause during inference, resume, review rejection and can
 test("no action after a queued deadline and no model calls past the turn limit", async (t) => {
   const f = fixture(t);
   f.state.ready = false;
-  const expired = await f.create({ deadlineAt: Date.now() + 120 });
-  await wait(160);
+  const now = Date.now();
+  const clock = t.mock.method(Date, "now", () => now);
+  const expired = await f.create({ deadlineAt: now + 120 });
+  clock.mock.mockImplementation(() => now + 160);
   await f.phase(expired.id, "failed");
+  assert.equal(f.calls.length, 0);
+  clock.mock.restore();
   f.state.ready = true;
   f.replies.push(
     plan,
@@ -372,4 +384,195 @@ test("cancel during the last blocked-state SQLite write is not lost", async (t) 
   await cancelled;
   await f.phase(id, "cancelled");
   assert.equal((await f.data("list"))[0].phase, "cancelled");
+});
+
+test("corrects broken replies in every phase without replaying a successful write or test", async (t) => {
+  const f = fixture(t);
+  const target = "verified.cjs";
+  const edit = action("write", {
+    path: target,
+    text: "module.exports = 42;\n",
+  });
+  const unsafe = { ...edit, action: { ...edit.action, path: "../escape.txt" } };
+  const extra = {
+    ...edit,
+    action: { ...edit.action, path: "surprise.txt", command: "do not run" },
+  };
+  fs.writeFileSync(
+    path.join(f.workspace, "count.test.cjs"),
+    'require("node:fs").appendFileSync("count.txt","X")',
+  );
+  f.replies.push(
+    "not json",
+    "{}",
+    "~~~json\n" + JSON.stringify(plan) + "\n~~~",
+    edit,
+    "malformed-private-data",
+    unsafe,
+    extra,
+    finish,
+    "bad",
+    { pass: "true", reason: "wrong type" },
+    pass,
+  );
+  const { id } = await f.create();
+  await f.phase(id, "approval");
+  await f.dispatch("approve", {
+    id,
+    grants: { ...edits, test: "node --test" },
+  });
+  const j = await f.phase(id, "done");
+  assert.equal(j.used, 11);
+  assert.equal(j.changes.length, 1);
+  assert.equal(fs.existsSync(path.join(f.workspace, "surprise.txt")), false);
+  assert.equal(
+    fs.readFileSync(path.join(f.workspace, "count.txt"), "utf8"),
+    "X",
+  );
+  assert.equal(
+    j.timeline.filter((x) => x.label.startsWith("Saved and read back")).length,
+    1,
+  );
+  assert.match(f.calls[5].message, /JSON/);
+  assert.match(f.calls[6].message, /relative path/i);
+  assert.match(f.calls[7].message, /fields/i);
+  assert.doesNotMatch(
+    JSON.stringify(f.saved) + JSON.stringify(f.calls),
+    /malformed-private-data/,
+  );
+  assert.equal(
+    j.checklist.every((row) => row.status === "completed"),
+    true,
+  );
+});
+test("stale model step numbers cannot hide saved changes, tests or review, and progress files stay untouched", async (t) => {
+  const f = fixture(t);
+  const oldFile = path.join(f.workspace, "PROGRESS.md");
+  fs.writeFileSync(oldFile, "Keep this");
+  const stale = (type, options) => ({ step: 1, action: { type, ...options } });
+  const sentinel = Promise.withResolvers();
+  const proceed = Promise.withResolvers();
+  const duringReview = async () => {
+    sentinel.resolve();
+    await proceed.promise;
+    return {
+      status: "ok",
+      result: { payloads: [{ text: JSON.stringify(pass) }] },
+    };
+  };
+  f.replies.push(
+    plan,
+    stale("write", { path: "Progress.MD", text: "tracking" }),
+    stale("write", { path: "checklist.md", text: "tracking" }),
+    stale("read", { path: "calculator.cjs" }),
+    stale("write", {
+      path: "calculator.cjs",
+      text: "module.exports = 2;",
+      expectedSha256: digest("module.exports = 1;"),
+    }),
+    stale("write", {
+      path: "calculator.test.cjs",
+      text: 'require("node:assert/strict").equal(require("./calculator.cjs"),2);',
+    }),
+    stale("finish", { report: "Completed edits." }),
+    duringReview,
+  );
+  fs.writeFileSync(
+    path.join(f.workspace, "calculator.cjs"),
+    "module.exports = 1;",
+  );
+  fs.writeFileSync(path.join(f.workspace, "package.json"), "{}");
+  const { id } = await f.create({
+    goal: "Correct the calculator and keep a live checklist.",
+  });
+  await f.phase(id, "approval");
+  await f.dispatch("approve", {
+    id,
+    grants: { ...edits, test: "node --test" },
+  });
+  try {
+    const j = await f.phase(id, "reviewing");
+    await sentinel.promise;
+    const completed = j.checklist
+      .filter((s) => s.status === "completed")
+      .map((s) => s.title)
+      .join(" ");
+    assert.match(completed, /calculator\.cjs/);
+    assert.match(completed, /calculator\.test\.cjs/);
+    assert.match(completed, /node --test/);
+    assert.equal(j.checklist.find((s) => s.status === "active").kind, "review");
+    assert.match(f.calls[2].message, /checklist/i);
+    assert.match(f.calls.at(-1).message, /exited with code 0/);
+    assert.equal(fs.readFileSync(oldFile, "utf8"), "Keep this");
+    assert.equal(fs.existsSync(path.join(f.workspace, "checklist.md")), false);
+    assert.equal(j.changes.length, 2);
+  } finally {
+    proceed.resolve();
+  }
+  await f.phase(id, "done");
+  await f.restart();
+  assert.ok(
+    (await f.phase(id, "done")).checklist.every(
+      (s) => s.status === "completed",
+    ),
+  );
+});
+
+test("empty, truncated and ambiguous replies cannot cause unintended effects or exhaust an unbounded number of turns", async (t) => {
+  const f = fixture(t);
+  const injected = JSON.stringify(
+    action("write", { path: "never.txt", text: "x" }),
+  );
+  f.replies.push(
+    plan,
+    () => ({ status: "ok", result: { payloads: [] } }),
+    () => ({
+      status: "ok",
+      result: {
+        payloads: [{ text: injected }],
+        meta: { stopReason: "length" },
+      },
+    }),
+    injected + "\n" + injected,
+    "prefix " + injected,
+    finish,
+    pass,
+  );
+  const { id } = await f.create();
+  await f.phase(id, "approval");
+  await f.dispatch("approve", { id, grants: edits });
+  const j = await f.phase(id, "done");
+  assert.equal(j.used, 7);
+  assert.equal(j.changes.length, 0);
+  assert.equal(fs.existsSync(path.join(f.workspace, "never.txt")), false);
+  assert.equal(
+    j.timeline.filter((e) => e.label.startsWith("Correcting an invalid"))
+      .length,
+    4,
+  );
+});
+test("a stored 0.6.0 review blocker retains its completed checks but cannot claim a review pass", async (t) => {
+  const f = fixture(t);
+  f.replies.push(plan);
+  const { id } = await f.create();
+  await f.phase(id, "approval");
+  const [j] = await f.data("list");
+  j.phase = "blocked";
+  j.grants = { ...edits, test: "node --test" };
+  j.events.push(
+    { at: Date.now(), phase: "reviewing", type: "progress" },
+    { at: Date.now(), phase: "blocked", type: "progress" },
+  );
+  await f.data("save", j);
+  await f.restart();
+  const restored = await f.phase(id, "blocked");
+  assert.equal(
+    restored.checklist.find((s) => s.kind === "test").status,
+    "completed",
+  );
+  assert.notEqual(
+    restored.checklist.find((s) => s.kind === "review").status,
+    "completed",
+  );
+  assert.equal(f.calls.length, 1);
 });

@@ -9,17 +9,25 @@ Bridge is the Windows desktop entry point for this fork of OpenClaw. Opening Bri
 3. Choose **Sign in with ChatGPT** and follow OpenClaw's instructions in the separate sign-in window. Complete the account authorization on the official sign-in page. Keep sign-in codes private. Bridge restarts its engine and checks for the saved account. **Try a sample** runs an offline demonstration without a model.
 4. Send an objective. A first test could be “Create hello.txt in your workspace with one sentence. Read it back and tell me what it says.” Messages and relevant tool results go to the configured provider and can consume your plan allowance. This profile does not set up paid API fallback.
 
-## Upgrade to Bridge 0.6.0
+## Upgrade to Bridge 0.6.1
+
+From 0.6.0, finish or pause active work and choose **Local engine → Check for updates**. Review the new version and select **Install and restart**. A desktop-only update keeps the original Windows installer version. Confirm the active version under **Local engine**. If your managed checkout is already at the new release, use the pinned 0.6.1 updater after quitting Bridge.
+
+## Installing the 0.6.0 base version
 
 Finish or pause work, save drafts and choose **Quit Bridge** from the tray. The window close button leaves Bridge running. Use the same Windows account. Keep the managed Git checkout clean and leave the profile and memories in place.
 
 - **Recommended from 0.5.0** — Run Bridge-Setup-0.6.0-x64.exe over the existing installation. This refreshes the executable, Windows version and uninstaller. Start Bridge and check for **Autopilot** and **Local engine** version 0.6.0. An existing full build can be reused.
-- **Small update from 0.5.0** — Extract both files from Bridge-Update-0.6.0.zip into one folder. Run Update.cmd, compare the displayed commit with the release notes and choose Y. The update requires a ready, unmodified installation, its original bundled runtime and a matching release at the tip of custom. It checks GitHub, verifies file hashes, swaps desktop resources and starts Bridge. The 0.5 Windows version entry and uninstaller stay unchanged. The old uninstaller can leave two new helper files behind. Use the full installer to refresh these.
+- **Small update from 0.5.0** — Extract both files from Bridge-Update-0.6.1.zip into one folder. Run Update.cmd, compare the displayed commit with the release notes and choose Y. The update requires a ready, unmodified installation, its original bundled runtime and a matching release at the tip of custom. It checks GitHub, verifies file hashes, swaps desktop resources and starts Bridge. The 0.5 Windows version entry and uninstaller stay unchanged. The old uninstaller can leave two new helper files behind. Use the full installer to refresh these.
 - **Subsequent compatible desktop updates** — In an idle Bridge choose **Local engine → Check for updates**. Review the version and full commit in the confirmation dialog. Choose **Install and restart** to proceed. The check contacts GitHub only on request. It can fetch Git objects for inspection. The updater checks the pin again before replacing files and retains the previous resources in Bridge-settings. Changes to the underlying engine require a compatible installer.
 
 If an update stops, keep the data folder intact. Check free space and close all Bridge instances. Retry the pinned update or run the full setup. If Git reports edits or an unexpected revision, review those changes before proceeding. Never reset the workspace to repair setup.
 
-## Autopilot · 0.6.0
+## Autopilot · 0.6.1
+
+**Live checklist** tracks approved access, successful inspections, saved files, verification, the selected command, independent review and any local checkpoint. Expand **Original work plan** to see the planned tasks. Bridge handles progress inside the app. Autopilot reserves progress and checklist filenames such as PROGRESS.md for this purpose and leaves old tracking files alone.
+
+If a model reply is malformed, Bridge gives specific feedback and retries the same request up to four times within your existing deadline and turn budget. A correction does not repeat a successful write or test. The activity history shows retries without storing the rejected replies. Repeated failures can still block a run. A failed project check or independent review can separately trigger a repair and another check.
 
 1. Choose **Autopilot → New objective**. Describe a measurable outcome, choose a trusted local folder or use the default workspace, and set the model turn budget (4–60, default 18). An optional deadline uses the PC's local time. Planning can queue while signed out. Keep Bridge running and the computer awake. Closing to the tray allows work to continue. Quitting stops execution.
 2. Review the checklist and suggested permissions. Planning uses the signed-in model without file tools. Bridge detects available test presets locally from directory entries. Selecting a project grants no file access. Read, write, a local Git checkpoint and a test command all start off. **Start without files** is useful for text-only work. Use read access only for files you can share with the model. Each Autopilot turn checks the account and model settings. API-key profiles for OpenAI, custom provider endpoints and model fallbacks can block Autopilot.
@@ -115,7 +123,7 @@ Extract Electron into an empty payload, leaving out electron.exe and resources/d
 node installer/manifest.cjs --write
 # After publishing and verifying the clean custom revision, package it.
 node installer/package.cjs "$PAYLOAD" "$ELECTRON_EXE" "$ICON"
-python3 installer/build.py "$PAYLOAD" "$OUTPUT" --icon "$ICON" --art "$ART" --version 0.6.0 --update-zip "$UPDATE_ZIP"
+python3 installer/build.py "$PAYLOAD" "$OUTPUT" --icon "$ICON" --art "$ART" --version 0.6.1 --update-zip "$UPDATE_ZIP"
 python3 installer/verify.py "$PAYLOAD" "$OUTPUT"
 ```
 

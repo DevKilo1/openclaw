@@ -1,7 +1,7 @@
 {
   "name": "openclaw-bridge-desktop",
   "productName": "Bridge",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "OpenClaw Bridge for Windows with an integrated local engine",
   "private": true,
   "main": "main.cjs",
