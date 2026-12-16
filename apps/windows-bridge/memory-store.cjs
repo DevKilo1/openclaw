@@ -1,7 +1,7 @@
 "use strict";
 const { DatabaseSync } = require("node:sqlite");
 const { randomUUID, createHash } = require("node:crypto");
-const { terms, rank } = require("./recall.cjs");
+const { terms, rank, timeline } = require("./recall.cjs");
 const { similarity } = require("./vision.cjs");
 const { allowedSession } = require("./requests.cjs");
 
@@ -54,6 +54,44 @@ function clean(data) {
 const columns =
   "n.id,n.title,n.project,n.version,n.notes,n.tags,n.createdAt,n.status,n.session,n.kind,n.description,n.source,n.updatedAt,n.frames,n.ocr";
 const pick = "SELECT " + columns + " FROM notes n ";
+function periodScope(period, project) {
+  const params = project ? [project] : [];
+  let where = project ? "n.project=?" : "1=1";
+  let select = pick;
+  if (period.start !== undefined) {
+    where += " AND n.createdAt>=?";
+    params.push(period.start);
+  }
+  if (period.end !== undefined) {
+    where += " AND n.createdAt<?";
+    params.push(period.end);
+  }
+  if (period.label && period.end === undefined && period.start === undefined) {
+    let condition = "instr(lower(title),lower(?))>0";
+    if (period.version) {
+      condition = "lower(version) IN (lower(?),lower('v'||?))";
+      params.unshift(period.version, period.version);
+    } else {
+      if (period.status) {
+        condition = "status=?";
+      }
+      params.unshift(period.status || period.label);
+    }
+    if (project) {
+      condition = "project=? AND " + condition;
+      params.unshift(project);
+    }
+    const before = period.direction === "before";
+    const relation = before ? "<" : ">";
+    const edge = before && period.version ? "ASC" : "DESC";
+    select = `SELECT ${columns},p.id AS pivotId FROM notes n JOIN (
+      SELECT id,project,createdAt,
+        row_number() OVER (PARTITION BY project ORDER BY createdAt ${edge},rowid DESC) AS position
+      FROM notes WHERE ${condition}
+    ) p ON p.project=n.project AND p.position=1 AND n.createdAt${relation}p.createdAt `;
+  }
+  return { params, where, select };
+}
 function store(file) {
   const db = new DatabaseSync(file, {
     enableForeignKeyConstraints: true,
@@ -93,6 +131,9 @@ function store(file) {
       throw e;
     }
   }
+  const evidence = require("./media.cjs").media(db, index);
+  const conversations = require("./journal.cjs").journal(db);
+  const diagnostics = require("./health.cjs").health(db, file);
   function index(id) {
     const n = db.prepare("SELECT rowid,* FROM notes WHERE id=?").get(id);
     const extra = db
@@ -109,6 +150,7 @@ function store(file) {
       n.ocr,
       n.status,
       n.kind,
+      evidence.mediaText(id),
       ...extra,
     ];
     const tokens = values.flatMap((x) => Array.from(terms(x))).join(" ");
@@ -274,26 +316,13 @@ function store(file) {
     if (!Number.isSafeInteger(offset) || offset < 0) {
       throw new Error("Invalid page.");
     }
-    const params = scope ? [scope] : [];
-    const date = raw.match(
-      /\b(last month|this month|20\d\d-(?:0[1-9]|1[0-2]))\b/i,
-    );
-    let period = "";
-    const q = date ? raw.replace(date[0], "").trim() : raw;
-    if (date && !similar) {
-      const now = new Date();
-      const [year, month] = date[0].startsWith("20")
-        ? date[0].split("-").map(Number)
-        : [
-            now.getFullYear(),
-            now.getMonth() + (/^last/i.test(date[0]) ? 0 : 1),
-          ];
-      params.push(
-        new Date(year, month - 1, 1).getTime(),
-        new Date(year, month, 1).getTime(),
-      );
-      period = " AND n.createdAt>=? AND n.createdAt<? ";
-    }
+    const period = timeline(raw);
+    const q = period.query;
+    const { select, where, params } = periodScope(period, scope);
+    const ascending = period.direction === "after";
+    const order = ascending
+      ? "n.createdAt,n.rowid"
+      : "n.createdAt DESC,n.rowid DESC";
     const projects = db
       .prepare(
         "SELECT project,COUNT(*) AS count FROM notes GROUP BY project ORDER BY project COLLATE NOCASE",
@@ -302,7 +331,6 @@ function store(file) {
     const total = projects
       .filter((p) => !scope || scope === p.project)
       .reduce((sum, p) => sum + p.count, 0);
-    const where = (scope ? " n.project=? " : " 1=1 ") + period;
     let rows;
     if (similar) {
       const src = get(similar);
@@ -337,12 +365,7 @@ function store(file) {
         );
     } else if (!q) {
       rows = db
-        .prepare(
-          pick +
-            " WHERE " +
-            where +
-            " ORDER BY n.createdAt DESC,n.rowid DESC LIMIT 41 OFFSET ?",
-        )
+        .prepare(`${select} WHERE ${where} ORDER BY ${order} LIMIT 41 OFFSET ?`)
         .all(...params, offset);
     } else {
       let candidates;
@@ -351,9 +374,7 @@ function store(file) {
         .filter((t) => t.length);
       if (total <= 1500 || !tokens.length) {
         candidates = db
-          .prepare(
-            pick + " WHERE " + where + " ORDER BY n.createdAt DESC LIMIT 1500",
-          )
+          .prepare(`${select} WHERE ${where} ORDER BY ${order} LIMIT 1500`)
           .all(...params);
       } else {
         const match = tokens
@@ -361,26 +382,28 @@ function store(file) {
           .join(" OR ");
         candidates = db
           .prepare(
-            pick +
-              " JOIN lookup ON lookup.rowid=n.rowid WHERE " +
-              where +
-              " AND lookup MATCH ? ORDER BY bm25(lookup) LIMIT 1200",
+            `${select} JOIN lookup ON lookup.rowid=n.rowid WHERE ${where}
+            AND lookup MATCH ? ORDER BY bm25(lookup),${order} LIMIT 1200`,
           )
           .all(...params, match);
       }
-      const edges = db.prepare("SELECT reason FROM links WHERE src=? OR dst=?");
+      const edges = db.prepare(
+        "SELECT src,dst,reason FROM links WHERE src=? OR dst=?",
+      );
       const scored = rank(
-        candidates.map((r) =>
-          Object.assign({}, r, {
-            tags: [
-              r.tags,
-              r.status,
-              ...edges.all(r.id, r.id).map((e) => e.reason),
-            ].join(" "),
-          }),
-        ),
+        candidates.map((r) => {
+          const links = edges.all(r.id, r.id);
+          return Object.assign({}, r, {
+            transcript: evidence.mediaText(r.id),
+            linked: links.some(
+              (e) => e.src === r.pivotId || e.dst === r.pivotId,
+            ),
+            tags: [r.tags, r.status, ...links.map((e) => e.reason)].join(" "),
+          });
+        }),
         q,
         offset + 41,
+        ascending,
       );
       rows = scored.slice(offset);
     }
@@ -400,6 +423,7 @@ function store(file) {
             createdAt,
             status,
             reason,
+            linked,
             notes,
             description,
           }) => ({
@@ -410,7 +434,18 @@ function store(file) {
             frames,
             createdAt,
             status,
-            reason,
+            reason:
+              period.label && !similar
+                ? [
+                    period.direction === "before"
+                      ? "Before " + period.label
+                      : "After " + period.label,
+                    linked && "linked",
+                    reason,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")
+                : reason,
             excerpt: (notes || description).slice(0, 135),
           }),
         ),
@@ -445,7 +480,7 @@ function store(file) {
         ),
       ),
     );
-    const matching = terms(message).filter((t) => known.has(t));
+    const matching = terms(timeline(message).query).filter((t) => known.has(t));
     if (matching.length < 2) {
       return null;
     }
@@ -457,6 +492,10 @@ function store(file) {
     };
   }
   return {
+    ...conversations,
+    ...require("./continuity.cjs").continuity(db, conversations),
+    ...diagnostics,
+    ...evidence,
     browse,
     suggest,
     save,

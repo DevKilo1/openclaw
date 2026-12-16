@@ -27,6 +27,12 @@ const files = [
   "capture.cjs",
   "memories.js",
   "memories.css",
+  "continuity-ui.js",
+  "continuity.css",
+  "journal-ui.js",
+  "journal.css",
+  "media-ui.js",
+  "media.css",
 ];
 async function pack(folder, electron, ico) {
   if (!folder || !electron || !ico) {
@@ -60,6 +66,11 @@ async function pack(folder, electron, ico) {
   fs.mkdirSync(resource("memory"), { recursive: true });
   for (const file of [
     "memory-worker.cjs",
+    "journal.cjs",
+    "continuity.cjs",
+    "judgment.cjs",
+    "health.cjs",
+    "media.cjs",
     "memory-store.cjs",
     "requests.cjs",
     "vision.cjs",

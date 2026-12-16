@@ -61,6 +61,7 @@
     pending = flag;
     for (const id of [
       "add-note",
+      "conversations",
       "import-image",
       "capture",
       "save-memory",
@@ -76,7 +77,7 @@
     el("editor-preview").replaceChildren();
     form.hidden = true;
     el("mem-body").hidden = false;
-    for (const id of ["add-note", "capture", "import-image"]) {
+    for (const id of ["add-note", "capture", "import-image", "conversations"]) {
       el(id).hidden = false;
     }
     notice();
@@ -318,7 +319,7 @@
     notice();
     editing = item;
     draft = staged;
-    for (const id of ["add-note", "capture", "import-image"]) {
+    for (const id of ["add-note", "capture", "import-image", "conversations"]) {
       el(id).hidden = true;
     }
     el("mem-body").hidden = true;
@@ -414,7 +415,11 @@
       const file = Array.from(e.clipboardData.files).find((f) =>
         f.type.startsWith("image/"),
       );
-      if (!file || el("config").open || el("zoom").open || !form.hidden) {
+      if (
+        !file ||
+        document.querySelector("dialog[open]:not(#memories)") ||
+        !form.hidden
+      ) {
         return;
       }
       e.preventDefault();
@@ -741,6 +746,7 @@
     );
     sendButton.disabled = !connected() || Boolean(current.run);
     detail.replaceChildren(body, bottom);
+    window.mountMedia(body, n.id);
     availability();
   }
   function renderRefs() {
@@ -800,7 +806,10 @@
       try {
         const result = await mem("browse", {
           query: q,
-          project: s.autoRecall || s.memoryProject || "",
+          project:
+            s.autoRecall ||
+            s.memoryProject ||
+            (s.continuity?.enabled ? s.continuity.project : ""),
         });
         const match = result.rows[0];
         if (

@@ -9,7 +9,7 @@ const test = require("node:test");
 const { store } = require("./memory-store.cjs");
 
 const project = "City tools";
-const query =
+const lookupQuestion =
   "Which notification system used a tiny flashing dot in the corner?";
 
 function fileFor(t) {
@@ -104,7 +104,7 @@ test("an image and its context, paired frames and explained link survive reopeni
     "0.6.4b",
     "prototype",
     "red",
-    query,
+    lookupQuestion,
   ]) {
     assert.equal(reopened.browse({ project, query: term }).rows[0].id, id);
   }
@@ -288,9 +288,20 @@ test("a large project recalls an old HUD from a paraphrase and indexes image kin
   assert.equal(first.more, true);
   assert.equal(first.rows.length, 40);
   assert.equal(first.rows.at(-1).createdAt - 1, next.rows[0].createdAt);
-  const best = db.browse({ query, project }).rows[0];
+  const best = db.browse({ query: lookupQuestion, project }).rows[0];
   assert.equal(best.id, old.id);
   assert.match(best.reason, /pulsing/);
+  const { mediaId } = db.mediaSave({
+    id: old.id,
+    name: "feedback.md",
+    bytes: Buffer.from("Glare at high contrast"),
+    transcript: "Feedback about rhythm",
+  });
+  const search = "Do you remember glare and rhythm before Direction?";
+  assert.equal(db.browse({ project, query: search }).rows[0].id, old.id);
+  assert.equal(db.suggest({ project, query: search }), null);
+  db.mediaForget({ id: old.id, mediaId });
+  assert.equal(db.browse({ project, query: search }).rows.length, 0);
   assert.equal(
     db.browse({ query: "screenshots", project }).rows[0]?.id,
     old.id,
@@ -375,4 +386,119 @@ test("objective recall requires a project, a recall request and two matching det
   } finally {
     db.close();
   }
+});
+
+test("before a named milestone uses saved dates, a linked visual and project-local evidence after restart", (t) => {
+  const file = fileFor(t);
+  const db = store(file);
+  const query =
+    "Can you recall the HUD before this notification system that had a tiny flashing dot in a corner?";
+  let early, milestone;
+  try {
+    const visual = (createdAt, name = project) =>
+      db.save({
+        ...note("HUD", {
+          createdAt,
+          project: name,
+          notes: "Small pulsing indicator in upper right corner.",
+        }),
+        images: [image("marker")],
+      });
+    visual(500);
+    milestone = db.save(
+      note("Notification system · Banner", {
+        createdAt: 300,
+        version: "Iteration 04",
+      }),
+    );
+    early = visual(100);
+    visual(200);
+    visual(300);
+    visual(260, "Other");
+    db.link({ id: early.id, target: milestone.id, reason: "Prior treatment" });
+  } finally {
+    db.close();
+  }
+  const reopened = open(t, file);
+  const rows = reopened.browse({ query }).rows;
+  assert.deepEqual(
+    rows.map((r) => r.createdAt),
+    [100, 200],
+  );
+  assert.match(
+    rows[0].reason,
+    /before notification system · linked · .*pulsing/i,
+  );
+  assert.equal(reopened.suggest({ query, project }).id, early.id);
+  assert.deepEqual(
+    reopened
+      .browse({ project, query: "HUD after iteration 04" })
+      .rows.map((r) => r.createdAt),
+    [500],
+  );
+  assert.equal(reopened.suggest({ query, project: "Other" }), null);
+  reopened.link({ id: early.id, target: milestone.id, remove: true });
+  assert.equal(reopened.browse({ query, project }).rows[0].createdAt, 200);
+  reopened.remove(milestone.id);
+  assert.equal(reopened.suggest({ query, project }), null);
+});
+
+test("before and after resolve versions and saved release milestones per project without inferring version order", (t) => {
+  const db = open(t);
+  for (const [createdAt, version, status] of [
+    [1, "3.0", "Prototype"],
+    [2, "v2.0b", "Released"],
+    [3, "v1.2", "Tested"],
+    [4, "v1.21", "Retired"],
+  ]) {
+    db.save(note("Dashboard", { createdAt, version, status }));
+  }
+  db.save(
+    note("Dashboard", {
+      project: "Other",
+      createdAt: 7,
+      version: "v2.0b",
+      status: "Released",
+    }),
+  );
+  const times = (query) => db.browse({ query }).rows.map((r) => r.createdAt);
+  assert.deepEqual(times("dashboard before v2.0b"), [1]);
+  assert.deepEqual(times("before version 2.0b"), [1]);
+  assert.deepEqual(times("after the release"), [3, 4]);
+  assert.deepEqual(times("dashboard after 2.0b"), [3, 4]);
+  assert.deepEqual(times("before the retirement"), [3, 2, 1]);
+  assert.deepEqual(times("before v2.0"), []);
+  assert.deepEqual(times("after absent milestone"), []);
+  db.save(note("More work", { createdAt: 5, version: "2.0b" }));
+  assert.deepEqual(times("before v2.0b"), [1]);
+  assert.deepEqual(times("after v2.0b"), []);
+  assert.equal(
+    db.suggest({ project, query: "Do you remember dashboard before v2.0b?" }),
+    null,
+  );
+});
+
+test("local days, months and strict boundaries reject invalid dates", (t) => {
+  const db = open(t);
+  for (const [month, day] of [
+    [1, 28],
+    [1, 29],
+    [2, 1],
+    [2, 2],
+  ]) {
+    db.save(
+      note("Layout", { createdAt: Number(new Date(2024, month, day, 12)) }),
+    );
+  }
+  const days = (query) =>
+    db
+      .browse({ query, project })
+      .rows.map((r) => new Date(r.createdAt).getDate());
+  assert.deepEqual(days("2024-02"), [29, 28]);
+  assert.deepEqual(days("layout before 2024-02-29"), [28]);
+  assert.deepEqual(days("layout 2024-02-29"), [29]);
+  assert.deepEqual(days("layout after 2024-02-29"), [1, 2]);
+  assert.deepEqual(days("layout after 2024-02"), [1, 2]);
+  assert.deepEqual(days("before 2024-02-30"), []);
+  assert.deepEqual(days("2024-13"), []);
 });

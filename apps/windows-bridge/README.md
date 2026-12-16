@@ -9,13 +9,32 @@ Bridge is the Windows desktop entry point for this fork of OpenClaw. Opening Bri
 3. Choose **Sign in with ChatGPT** and follow OpenClaw's instructions in the separate sign-in window. Complete the account authorization on the official sign-in page. Keep sign-in codes private. Bridge restarts its engine and checks for the saved account. **Try a sample** runs an offline demonstration without a model.
 4. Send an objective. A first test could be “Create hello.txt in your workspace with one sentence. Read it back and tell me what it says.” Messages and relevant tool results go to the configured provider and can consume your plan allowance. This profile does not set up paid API fallback.
 
-## Memory · 0.3.0
+## Continuity · 0.4.0
+
+Use **Continuity** at the top of a conversation. Choose a project and **Start remembering**. Enable **Use these settings for new objectives** to reuse that project automatically on this PC. Check the project label before you switch tasks. A recorded objective keeps its project. Starting another objective lets you change projects.
+
+- Bridge records future submitted text, completed replies, checklist updates and reported run states in a local journal. **Pause** stops new journal entries for this objective and clears its matching default for new objectives. Other objectives retain their individual settings. Bridge does not import existing ChatGPT history. OpenClaw retains its own chat history and the desktop retains recent titles independently.
+- **Speak up when it matters** checks draft text locally and can show the prior statement above the composer. A new priority conflict caught at send time can hold a message once. Review the source, edit the message or send it again. Closing the suggestion silences it for 30 minutes. **Tomorrow** defers it for 24 hours. A personal priority entered under the expandable heading applies to local suggestions across projects and stays out of automatic model excerpts.
+- **Share relevant excerpts with the model** is a separate choice. On send, Bridge can add up to seven short historical quotes from the chosen project, including previously local conversations. The context can include a past plan, goals, preferences or solutions. Ask “Where were we?” to recover the last exchange. The quotes travel through the gateway and can remain in provider and gateway history. Local draft checks never transmit the draft. Images require their own separate control.
+- In **Memory → Conversations**, search past turns, review a saved plan, resume an objective or erase its local journal. **Insights** shows the source of goals, preferences, decisions, lessons, reported fixes and intentions. Dismiss a mistaken suggestion or mark a reminder done. **Include inactive** shows past decisions and corrections. Erasing a journal removes its own insights and search entries. Other records, exported files and messages previously sent are separate.
+- While the app is open, Bridge checks the visible project's reminders on return and roughly once per minute when idle. Try “Remind me in 20 minutes” or “Revisit the artwork after we release Atlas.” A report such as “We shipped Atlas” can trigger a follow-up. These are in-app suggestions, not scheduled jobs. No unattended execution, notifications outside Bridge or microphone interception are enabled.
+- Recognition uses English patterns, saved dates, word matching and explicit statements. It can miss an indirect request or misread a claim. A reported completion is not independent verification. Recent statements and relevant search results get priority. The journal keeps submitted text until deletion, coalesces repeated insights, and periodically refreshes short summaries. It omits some recognizable credentials on a best-effort basis. Keep secrets out of conversations. The local SQLite database has no additional encryption.
+
+## Memory diagnostics
+
+Open **Local engine → Memory diagnostics** for the background report. Local hourly totals cover 14 days and include failures, missed searches, latency, disk space and growth. No message content, media, paths or project names are recorded in diagnostic metrics. **Export JSON** saves a report to a new file you choose. Bridge does not upload it. If the database cannot open, the fallback report only describes the current session failure.
+
+Light checks and journal consolidation run at startup and every 30 minutes while Bridge is running. A worker checks database integrity, references and search indexes after startup and at most daily for databases up to 64 MiB. **Check now** runs the full check on demand, including for larger databases. Large checks may briefly delay memory operations. Low storage, rapid growth, repeated failures, slow operations or a sharp drop in search matches can generate warnings. Diagnostics cannot decide whether the memory that matched was the right one.
+
+## Visual memory and attachments
 
 Open **Memory** or press Ctrl+M. The timeline, search and local image analysis work before model sign-in. You can use Bridge without Obsidian. Records belong to the current Windows user. Project labels filter the library and restrict links and automatic lookup to a single project. They are not separate operating-system accounts.
 
 - **New note** records text. **Add image** accepts a PNG or JPEG up to 20 MB and 32 megapixels. You can also paste a screenshot. **Capture window** asks which window to sample once. It tries to take two frames about 420 ms apart, up to 1920 by 1080. Inspect them with **Switch frames**. Only **Save memory** commits a record. Some games may require importing a screenshot.
 - Set the project, original date, version or commit, tags, milestone status and feedback. The optional conversation link opens the associated Bridge objective. It does not copy its contents. Use **Link a memory** to describe why two records belong together. Relations are searchable in either direction.
 - Search by detail, version, `last month`, `this month` or a calendar month such as `2026-11`. Search uses local text ranking, a small vocabulary of synonyms and indexed text for large collections. **Similar** compares color and layout fingerprints within a project. Visual hints cover colors and possible corner indicators. Two frames can suggest a change, but cannot establish a pulse rate or distinguish one blink from repeated flashing. Record behavior you observed in Notes. Local Windows text recognition is optional and may be unavailable.
+- Use “before” or “after” with a recorded title, version, release status, calendar date or month. Bridge uses saved dates and the latest matching reference in the project. Unresolved references suppress automatic selection.
+- Add audio, video, text or code to a saved record. Each record accepts up to six files, up to 24 MiB per clip or 512 KiB per UTF-8 document. Search uses your captions and the first 4,096 characters of a text document. Clips use local codecs. Bridge does not transcribe audio automatically or send these files and captions to the model.
 - Select **Attach to chat** to compare up to two records, or **Draft devblog** for an editable prompt. Sending shares a compact record, including the first 2,700 characters of notes and resized images, with the configured model through the gateway. Detected text and linked records are excluded from the text attachment. Visible text will still appear in images. Check screenshots and the chosen records before sending. Nothing is published by these actions.
 - For automatic recall, start an objective, open Memory, choose a project and check **Auto recall for this objective**. Asking a short question beginning with “Do you remember”, “Can you recall”, “Show me the previous” or `#recall` can send one matching record and its images to the model. It requires at least two matching details. Manual attachments take priority. Remove the auto recall chip to stop. A new objective and a new desktop session start with this option off.
 - **Save original** exports the selected frame. **Forget** removes the local record, links and any media that no other record uses. Copies in chat history, backups and exported files are separate. Storage uses a local SQLite file with deduplicated original images, thumbnails and a text index. It has no additional encryption. Keep it private. Quit Bridge before backing up the memory folder.
@@ -36,7 +55,7 @@ The installer writes program files under `%LOCALAPPDATA%\Programs\OpenClaw Bridg
 | workspace | Default agent working directory |
 | profile | OpenClaw configuration, session data and sign-in state |
 | tool-home | Private package cache and build settings |
-| memory | Local timeline, search index, original images and notes in timeline.sqlite |
+| memory | Timeline, attachments, journal, insights, settings, indexes and diagnostic totals in timeline.sqlite |
 
 The default profile enables workspace file tools, session status and progress cards. Shell execution, browser control and elevated tools are disabled. This is an OpenClaw tool policy, not an operating system sandbox. Bridge never needs a copy of a separate project to start. An existing system OpenClaw installation is left alone. The gateway listens on loopback with a fresh token for each startup. Bridge asks for operator read and write access. It saves the device identity and up to 50 recent titles in Electron user data. Avoid secrets in prompts and titles.
 
@@ -59,7 +78,7 @@ Extract Electron into an empty payload, leaving out electron.exe and resources/d
 
 ```sh
 node installer/package.cjs "$PAYLOAD" "$ELECTRON_EXE" "$ICON"
-python3 installer/build.py "$PAYLOAD" "$OUTPUT" --icon "$ICON" --art "$ART" --version 0.3.0
+python3 installer/build.py "$PAYLOAD" "$OUTPUT" --icon "$ICON" --art "$ART" --version 0.4.0
 python3 installer/verify.py "$PAYLOAD" "$OUTPUT"
 ```
 

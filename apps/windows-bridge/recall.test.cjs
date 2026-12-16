@@ -2,7 +2,7 @@
 
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { rank, terms } = require("./recall.cjs");
+const { rank, terms, timeline } = require("./recall.cjs");
 
 const question =
   "Can you show me the one before this notification system with the tiny flashing dot in a corner?";
@@ -156,4 +156,27 @@ test("empty search returns a limited timeline without changing input", () => {
   );
   assert.equal(input[0].title, "first");
   assert.equal(input[0].score, undefined);
+});
+
+test("time markers separate the reference from the thing being sought", () => {
+  const parsed = timeline(
+    "Show me the HUD before we changed the notification system with a flashing dot.",
+  );
+  assert.equal(parsed.direction, "before");
+  assert.equal(parsed.label, "notification system");
+  assert.deepEqual(terms(parsed.query), ["hud", "pulse", "dot"]);
+  assert.equal(timeline("redesign after version v1.2.3").version, "1.2.3");
+  assert.equal(timeline("HUD before v1.2.3-rc.4").version, "1.2.3-rc.4");
+  assert.equal(timeline("after the release").status, "Released");
+  assert.equal(timeline("before the release").query, "");
+  assert.equal(timeline("new design").query, "new design");
+});
+
+test("last month crosses the calendar year and after excludes the entire reference period", () => {
+  const january = new Date(2025, 0, 15);
+  const lastMonth = timeline("last month", january);
+  assert.equal(lastMonth.start, Number(new Date(2024, 11, 1)));
+  assert.equal(lastMonth.end, Number(new Date(2025, 0, 1)));
+  assert.equal(timeline("after last month", january).start, lastMonth.end);
+  assert.equal(timeline("before this month", january).end, lastMonth.end);
 });

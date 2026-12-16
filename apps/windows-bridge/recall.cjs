@@ -61,6 +61,91 @@ function terms(text) {
   ];
 }
 
+function timeline(input, now = new Date()) {
+  const date =
+    /\b(?:(before|after)\s+)?(last month|this month|20\d\d-\d\d(?:-\d\d)?)\b/i.exec(
+      input,
+    );
+  const strip = (value) => {
+    const query = value.replace(/\b(?:just|immediately)\b/gi, "").trim();
+    return terms(query).length ? query : "";
+  };
+  if (date) {
+    const query = strip(input.replace(date[0], " "));
+    const direction = date[1]?.toLowerCase();
+    const calendar = date[2];
+    const [year, month, day] = calendar.startsWith("20")
+      ? calendar.split("-").map(Number)
+      : [now.getFullYear(), now.getMonth() + (/^last/i.test(calendar) ? 0 : 1)];
+    const start = new Date(year, month - 1, day ?? 1);
+    if (
+      calendar.startsWith("20") &&
+      (start.getMonth() !== month - 1 || start.getDate() !== (day ?? 1))
+    ) {
+      return { query, end: 0 };
+    }
+    const end =
+      day === undefined
+        ? new Date(year, month, 1)
+        : new Date(year, month - 1, day + 1);
+    if (direction === "before") {
+      return { query, direction, end: start.getTime(), label: calendar };
+    }
+    if (direction === "after") {
+      return { query, direction, start: end.getTime(), label: calendar };
+    }
+    return { query, start: start.getTime(), end: end.getTime() };
+  }
+  const pivot = /\b(before|after)\s+(.+)/i.exec(input);
+  if (!pivot) {
+    return { query: input };
+  }
+  const direction = pivot[1].toLowerCase();
+  const tail = pivot[2].replace(
+    /^(?:(?:we|you|i)\s+(?:changed|replaced|redesigned|introduced)\s+)?(?:(?:this|that|the|our|current|new|last|latest)\s+)*/i,
+    "",
+  );
+  const version =
+    /^(?:(?:release|version)\s+)?(v?\d+(?:\.\d+)*[a-z]?(?:[-+][a-z0-9]+(?:[.-][a-z0-9]+)*)?|(?:iteration|build)\s+\d+)\b/i.exec(
+      tail,
+    );
+  const anchor =
+    version?.[0] ??
+    tail
+      .split(/\s+(?:with|that|which|where|when|having)\b|[?!,]/i, 1)[0]
+      .trim();
+  const label = anchor.replace(/^[“"]|[.”"]+$/gu, "").trim();
+  if (!label) {
+    return { query: input };
+  }
+  const query = strip(
+    input.slice(0, pivot.index) + " " + tail.slice(anchor.length),
+  );
+  const status = {
+    release: "Released",
+    released: "Released",
+    launch: "Released",
+    prototype: "Prototype",
+    testing: "Tested",
+    tested: "Tested",
+    retirement: "Retired",
+    retired: "Retired",
+    unverified: "Unverified",
+  };
+  if (version) {
+    return {
+      query,
+      direction,
+      label,
+      version: version[1].replace(/^v(?=\d)/i, ""),
+    };
+  }
+  if (Object.hasOwn(status, label.toLowerCase())) {
+    return { query, direction, label, status: status[label.toLowerCase()] };
+  }
+  return { query, direction, label };
+}
+
 function typo(a, b) {
   if (Math.abs(a.length - b.length) > 1) {
     return false;
@@ -115,6 +200,7 @@ const weights = Object.entries({
   notes: 1,
   description: 1,
   ocr: 0.9,
+  transcript: 0.85,
   kind: 0.8,
 });
 function collect(rows, wanted, approximate = []) {
@@ -173,17 +259,21 @@ function collect(rows, wanted, approximate = []) {
   return { freq, matches };
 }
 
-function rank(rows, query = "", limit = 30) {
+function rank(rows, query = "", limit = 30, ascending = false) {
   if (!Number.isInteger(limit) || limit < 1) {
     return [];
   }
-  const newest = (a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0);
+  const chronological = (a, b) =>
+    ((b.createdAt ?? 0) - (a.createdAt ?? 0)) * (ascending ? -1 : 1);
   if (!String(query ?? "").trim()) {
     return rows
-      .toSorted(newest)
+      .toSorted(chronological)
       .slice(0, limit)
       .map((row) =>
-        Object.assign({}, row, { score: 0, reason: "Newest first" }),
+        Object.assign({}, row, {
+          score: 0,
+          reason: ascending ? "Oldest first" : "Newest first",
+        }),
       );
   }
   const wanted = new Set(terms(query).slice(0, 32));
@@ -222,10 +312,13 @@ function rank(rows, query = "", limit = 30) {
         }
       }
     }
+    if (row.linked) {
+      score *= 1.12;
+    }
     return { row, score, hits, note };
   });
   return ranked
-    .toSorted((a, b) => b.score - a.score || newest(a.row, b.row))
+    .toSorted((a, b) => b.score - a.score || chronological(a.row, b.row))
     .slice(0, limit)
     .map(({ row, score, hits, note }) => {
       const reasons = note ? [note] : [];
@@ -241,4 +334,4 @@ function rank(rows, query = "", limit = 30) {
     });
 }
 
-module.exports = { rank, terms };
+module.exports = { rank, terms, timeline };

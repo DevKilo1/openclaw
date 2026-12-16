@@ -124,6 +124,14 @@ function rowText(m) {
     .map((p) => p.text)
     .join("\n");
 }
+function originalMessage(text) {
+  const shown = text
+    .split("\n\n[Bridge conversation excerpts •")[0]
+    .split("\n\n[Bridge memory references •")[0];
+  return shown.endsWith(instruction)
+    ? shown.slice(0, -instruction.length)
+    : shown;
+}
 function message(role, text, attachedTitles) {
   const item = node("div", "message " + role);
   if (role === "assistant") {
@@ -135,13 +143,8 @@ function message(role, text, attachedTitles) {
     item.append(author);
   }
   const marker = text.indexOf("\n\n[Bridge memory references •");
-  const shown = role === "user" && marker > 0 ? text.slice(0, marker) : text;
   item.append(
-    document.createTextNode(
-      role === "user" && shown.endsWith(instruction)
-        ? shown.slice(0, -instruction.length)
-        : shown,
-    ),
+    document.createTextNode(role === "user" ? originalMessage(text) : text),
   );
   if (role === "user") {
     let labels = attachedTitles;
@@ -519,6 +522,7 @@ async function loadPlan(s, id = epoch) {
     }
     if (result.card) {
       s.transient = false;
+      window.bridgeContinuity?.checkpoint(s);
     }
     if (s === current) {
       checklist();
@@ -582,6 +586,9 @@ async function restore(s) {
       paint();
     }
     await loadPlan(s, id);
+    if (valid(s, id) && request === s.fetch) {
+      await window.bridgeContinuity?.reconcile(s);
+    }
   } catch (e) {
     if (valid(s, id) && request === s.fetch) {
       notify(s, failure(e));
@@ -598,13 +605,31 @@ async function restore(s) {
 async function send() {
   const s = current;
   const text = el("prompt").value.trim();
-  if (!text || sample() || s.run || s.loading) {
+  if (!text || sample() || s.run || s.loading || s.preparing) {
     return;
   }
   if (!connected()) {
     return settings();
   }
   const id = epoch;
+  s.preparing = true;
+  try {
+    if (!(await window.bridgeContinuity.before(s, text))) {
+      return;
+    }
+    if (
+      current !== s ||
+      s.run ||
+      s.loading ||
+      epoch !== id ||
+      !connected() ||
+      text !== el("prompt").value.trim()
+    ) {
+      return;
+    }
+  } finally {
+    s.preparing = false;
+  }
   const run = crypto.randomUUID();
   const isNew = !sessions.has(s.key);
   if (isNew) {
@@ -656,12 +681,19 @@ async function send() {
         }
       }
     }
+    await window.bridgeContinuity.start(s, run, text);
+    if (!valid(s, id) || s.run !== run) {
+      return;
+    }
     const reply = await api.request(
       "send",
       s.key,
       body,
       run,
       references.map((ref) => ({ id: ref.id, updatedAt: ref.updatedAt })),
+      s.continuity?.share && s.continuity.enabled
+        ? s.continuity.project
+        : undefined,
     );
     if (!valid(s, id) || s.run !== run) {
       return;
@@ -687,6 +719,7 @@ async function send() {
     }
     s.run = null;
     s.phase = "error";
+    window.bridgeContinuity.end(s, "", "failed");
     s.end = Date.now();
     s.messages.pop();
     s.refs = references;
@@ -729,6 +762,7 @@ el("stop").addEventListener("click", async () => {
     s.run = null;
     s.end = Date.now();
     s.phase = "stopped";
+    window.bridgeContinuity.end(s, "", "interrupted");
     await restore(s);
   } catch (e) {
     if (s.run === run) {
@@ -765,6 +799,7 @@ api.onEvent((name, p) => {
     s.update++;
     s.card = { steps: p.steps, markdown: p.markdown, updatedAt: Date.now() };
     s.transient = true;
+    window.bridgeContinuity.checkpoint(s);
     if (s === current) {
       checklist();
     }
@@ -798,6 +833,15 @@ api.onEvent((name, p) => {
       s.messages.push({ role: "assistant", content: text });
     }
     s.live = "";
+    window.bridgeContinuity.end(
+      s,
+      text,
+      p.state === "final"
+        ? "done"
+        : p.state === "error"
+          ? "failed"
+          : "interrupted",
+    );
     if (p.state === "error") {
       notify(s, p.errorMessage || "Run failed. Check the gateway.");
     }

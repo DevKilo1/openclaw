@@ -66,6 +66,30 @@ const memories = memoryService({
         cancelId: 0,
       })
     ).response === 1,
+  exportHealth: async (snapshot) => {
+    const chosen = await dialog.showSaveDialog(win, {
+      title: "Export memory diagnostics",
+      defaultPath: "Bridge-health-" + Date.now() + ".json",
+      filters: [{ name: "JSON", extensions: ["json"] }],
+    });
+    if (chosen.canceled || !chosen.filePath) {
+      return false;
+    }
+    await fs.promises
+      .writeFile(
+        chosen.filePath,
+        JSON.stringify(
+          { version: require("./package.json").version, ...snapshot },
+          null,
+          2,
+        ),
+        { flag: "wx" },
+      )
+      .catch(() => {
+        throw new Error("Choose a new writable filename.");
+      });
+    return true;
+  },
   exportImage: async (bytes, ext) => {
     const chosen = await dialog.showSaveDialog(win, {
       title: "Save original screenshot",
@@ -334,6 +358,7 @@ if (!app.requestSingleInstanceLock()) {
         }
       });
     }
+    void memories.dispatch("metrics").catch(() => {});
     handle("memory", (action, arg) => memories.dispatch(action, arg));
     handle("snapshot", () => activity);
     handle("retry", () => {
@@ -365,10 +390,27 @@ if (!app.requestSingleInstanceLock()) {
       }
       const [method, params] = buildRequest(...args);
       const active = gateway;
-      const request =
+      let request =
         method === "chat.send"
           ? await memories.attach(params, args[4], gatewayPolicy)
           : params;
+      if (method === "chat.send" && args[5]) {
+        const recalled = await memories.recall(params, args[5], gatewayPolicy);
+        if (recalled !== params) {
+          const combined = {
+            ...request,
+            message:
+              recalled.message + request.message.slice(params.message.length),
+          };
+          if (
+            combined.message.length <= 32000 &&
+            Buffer.byteLength(JSON.stringify(combined)) + 512 <=
+              (gatewayPolicy?.maxPayload ?? 25000000)
+          ) {
+            request = combined;
+          }
+        }
+      }
       if (active !== gateway) {
         throw new Error(
           "Connection changed. Review the conversation before retrying.",

@@ -4,13 +4,19 @@
     <meta charset="utf-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; form-action 'none'; base-uri 'none'"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src blob:; form-action 'none'; base-uri 'none'"
     />
     <title>Bridge</title>
     <link rel="stylesheet" href="style.css" />
     <link rel="stylesheet" href="memories.css" />
+    <link rel="stylesheet" href="journal.css" />
+    <link rel="stylesheet" href="media.css" />
+    <link rel="stylesheet" href="continuity.css" />
     <script defer src="renderer.js"></script>
+    <script defer src="media-ui.js"></script>
     <script defer src="memories.js"></script>
+    <script defer src="journal-ui.js"></script>
+    <script defer src="continuity-ui.js"></script>
   </head>
   <body>
     <nav>
@@ -50,6 +56,9 @@
       <header>
         <h1 id="title">New objective</h1>
         <span id="badge" hidden>Sample</span>
+        <button id="continuity" title="Conversation memory and reminders">
+          <span class="signal"></span><span id="scope-name">Continuity</span>
+        </button>
       </header>
       <div id="feed" role="log" aria-label="Conversation"></div>
       <div id="welcome">
@@ -62,6 +71,21 @@
         </div>
       </div>
       <footer>
+        <section id="aside-note" aria-live="polite" hidden>
+          <div>
+            <strong id="note-reason"></strong
+            ><button id="note-close" aria-label="Dismiss for 30 minutes">
+              ×
+            </button>
+          </div>
+          <p id="note-quote"></p>
+          <div>
+            <span id="note-source"></span
+            ><button id="note-snooze">Tomorrow</button
+            ><button id="note-done">Done</button
+            ><button id="note-review">Review</button>
+          </div>
+        </section>
         <div id="feedback" role="status" hidden></div>
         <div id="demoControls" hidden>
           <span>Offline sample · No real actions</span>
@@ -157,9 +181,82 @@
       <div id="issue" role="alert"></div>
       <button id="login" class="primary" hidden>Sign in with ChatGPT</button>
       <button id="folder">Open data folder</button>
+      <button id="diagnostics">Memory diagnostics</button>
       <div class="actions">
         <button id="quit" type="button">Quit Bridge</button>
         <button id="cancel" class="primary" type="button">Done</button>
+      </div>
+    </dialog>
+    <dialog id="continuity-options" aria-labelledby="continuity-title">
+      <div class="co-eyebrow">Continuity</div>
+      <h2 id="continuity-title">Remember this objective</h2>
+      <p>
+        Save future messages and checklist updates on this PC. Review decisions,
+        preferences and reminders in Memory → Conversations.
+      </p>
+      <label for="co-project">Project</label
+      ><input
+        id="co-project"
+        type="text"
+        list="co-projects"
+        maxlength="80"
+        placeholder="Project name"
+        autocomplete="off"
+      /><datalist id="co-projects"></datalist>
+      <label class="co-choice"
+        ><input id="co-interrupt" type="checkbox" checked /><span
+          >Speak up when it matters<small
+            >Check drafts locally for conflicts and reminders. Nothing is sent
+            while you type.</small
+          ></span
+        ></label
+      >
+      <label class="co-choice"
+        ><input type="checkbox" id="co-share" /><span
+          >Share relevant excerpts with the model<small
+            >Include selected text from this project with messages you send.
+            Images have a separate setting.</small
+          ></span
+        ></label
+      >
+      <label class="co-choice"
+        ><input type="checkbox" id="co-default" /><span
+          >Use these settings for new objectives</span
+        ></label
+      >
+      <details id="co-extra">
+        <summary>Personal priority across projects</summary>
+        <p>
+          Optional. Used only for local reminders. This stays separate from the
+          excerpts sent to the model.
+        </p>
+        <textarea
+          id="co-priority"
+          rows="2"
+          maxlength="400"
+          aria-label="Priority"
+          placeholder="I need the freedom to step away."
+        ></textarea>
+      </details>
+      <p id="co-warning" role="alert"></p>
+      <div class="actions">
+        <button id="co-off">Pause</button><button id="co-cancel">Cancel</button
+        ><button id="co-save" class="primary">Start remembering</button>
+      </div>
+    </dialog>
+    <dialog id="health-dialog" aria-labelledby="health-title">
+      <div class="co-eyebrow">Diagnostics · On this PC</div>
+      <h2 id="health-title">Memory health</h2>
+      <div id="health-report" role="status"></div>
+      <p>
+        Rolling counts and timings only. No messages, filenames or images.
+        Reports stay on this PC unless you share them.
+      </p>
+      <div id="health-message" role="status"></div>
+      <div class="actions">
+        <button id="health-export">Export JSON</button
+        ><button id="health-deep" class="outline">Check now</button
+        ><button id="health-close" class="primary">Done</button>
       </div>
     </dialog>
     <dialog id="memories" aria-label="Memory">
@@ -171,6 +268,7 @@
         </svg>
         <h2>Memory</h2>
         <span class="local">On this PC</span>
+        <button id="conversations" class="outline">Conversations</button>
         <button id="add-note" class="outline">New note</button
         ><button id="capture" class="outline">Capture window</button>
         <button id="import-image" class="primary">+ Add image</button>

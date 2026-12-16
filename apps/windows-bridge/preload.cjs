@@ -11,8 +11,8 @@ contextBridge.exposeInMainWorld("bridge", {
   folder: () => ipcRenderer.invoke("folder"),
   quit: () => ipcRenderer.invoke("quit"),
   memory: (action, arg) => ipcRenderer.invoke("memory", action, arg),
-  request: (action, key, value, id, refs) =>
-    ipcRenderer.invoke("request", action, key, value, id, refs),
+  request: (action, key, value, id, refs, project) =>
+    ipcRenderer.invoke("request", action, key, value, id, refs, project),
   onProgress: (callback) => subscribe("progress", callback),
   onEvent: (callback) => subscribe("event", callback),
 });
