@@ -1,0 +1,13 @@
+{
+  "name": "openclaw-bridge-desktop",
+  "productName": "Bridge",
+  "version": "0.1.0",
+  "description": "Windows desktop client with an always-visible OpenClaw checklist",
+  "private": true,
+  "main": "main.cjs",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test *.test.cjs"
+  }
+}

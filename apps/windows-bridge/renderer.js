@@ -1,0 +1,648 @@
+"use strict";
+const el = (id) => document.getElementById(id);
+const api = window.bridge;
+const instruction =
+  "\n\n[Bridge checklist] For substantial work, use progress_card early with a short plan of meaningful outcomes. Keep completed steps visible and update the card as work changes. Include verification. If blocked, explain what is needed. Skip the card for quick replies.";
+const sessions = new Map();
+let current;
+let online = false;
+let hasProgress = false;
+let epoch = 0;
+let sampleTimer;
+let storageKey;
+const titles = [
+  "Reproduce the reconnect failure",
+  "Trace the expired connection",
+  "Restore the session after wake",
+  "Check for duplicate messages",
+  "Test a second sleep cycle",
+  "Summarize the results",
+];
+function make(key, title) {
+  return {
+    key,
+    title,
+    messages: [],
+    draft: "",
+    phase: "idle",
+    run: null,
+    card: null,
+    update: 0,
+    fetch: 0,
+    seq: -1,
+    live: "",
+    notice: "",
+  };
+}
+function sample() {
+  return current?.key === "sample";
+}
+function newObjective() {
+  select(make("agent:main:bridge-" + crypto.randomUUID(), "New objective"));
+  el("prompt").focus();
+}
+function select(s) {
+  clearInterval(sampleTimer);
+  sampleTimer = null;
+  if (current && !sample()) current.draft = el("prompt").value;
+  if (current !== s) el("scroll").scrollTop = 0;
+  current = s;
+  el("prompt").value = s.draft;
+  paint();
+  if (online && sessions.has(s.key)) restore(s);
+}
+function save() {
+  try {
+    const rows = Array.from(sessions.values(), (s) => [s.key, s.title]).slice(
+      -50,
+    );
+    localStorage.setItem(storageKey, JSON.stringify(rows));
+    localStorage.setItem("bridge.port", String(el("port").value));
+  } catch {
+    current.notice = "Recent titles couldn’t be saved on this device.";
+  }
+}
+function readRecent(port) {
+  storageKey = "bridge.recent." + port;
+  sessions.clear();
+  try {
+    for (const [key, title] of JSON.parse(
+      localStorage.getItem(storageKey) || "[]",
+    )) {
+      if (
+        /^agent:main:bridge-[a-f0-9-]{36}$/.test(key) &&
+        typeof title === "string"
+      )
+        sessions.set(key, make(key, title));
+    }
+  } catch {
+    sessions.clear();
+  }
+}
+function node(tag, cls, text) {
+  const item = document.createElement(tag);
+  if (cls) item.className = cls;
+  if (text) item.textContent = text;
+  return item;
+}
+function rowText(m) {
+  if (typeof m?.content === "string") return m.content;
+  return (Array.isArray(m?.content) ? m.content : [])
+    .filter((part) => part?.type === "text" && typeof part.text === "string")
+    .map((p) => p.text)
+    .join("\n");
+}
+function message(role, text) {
+  const item = node("div", "message " + role);
+  if (role === "assistant") {
+    const author = node("div", "author");
+    const icon = node("img");
+    icon.src = "bridge.svg";
+    icon.alt = "";
+    author.append(icon, "Bridge");
+    item.append(author);
+  }
+  item.append(
+    document.createTextNode(
+      role === "user" && text.endsWith(instruction)
+        ? text.slice(0, -instruction.length)
+        : text,
+    ),
+  );
+  return item;
+}
+function showFeed(force = false) {
+  const feed = el("feed");
+  const scroll =
+    force || feed.scrollHeight - feed.scrollTop - feed.clientHeight < 70;
+  const rows = current.messages.filter(
+    (m) => (m.role === "assistant" || m.role === "user") && rowText(m),
+  );
+  feed.replaceChildren(...rows.map((m) => message(m.role, rowText(m))));
+  if (current.live) feed.append(message("assistant", current.live));
+  const empty = !sample() && !sessions.has(current.key);
+  feed.hidden = empty;
+  el("welcome").hidden = !empty;
+  el("intro").textContent = online
+    ? "Describe the result you want. Follow each step in the checklist as the agent reports it."
+    : "Connect to OpenClaw on this PC to start an objective, or explore the checklist with a sample run.";
+  el("setup").hidden = online;
+  if (scroll) feed.scrollTop = feed.scrollHeight;
+}
+function showControls() {
+  el("feedback").textContent = current.notice;
+  el("feedback").hidden = !current.notice;
+  el("demoControls").hidden = !sample();
+  el("composer").hidden = sample();
+  el("submit").hidden = !!current.run;
+  el("submit").disabled = !el("prompt").value.trim() || current.loading;
+  el("stop").hidden = !current.run || !online;
+  el("stop").disabled =
+    current.phase === "stopping" || current.phase === "sending";
+  el("prompt").placeholder = current.run
+    ? "Draft a follow-up…"
+    : sessions.has(current.key)
+      ? "Send a follow-up…"
+      : "Describe an objective…";
+  el("refresh").hidden = sample() || !online || !sessions.has(current.key);
+  el("refresh").disabled = !!current.loading || current.phase === "sending";
+  el("play").textContent =
+    current.phase === "finished" ? "Replay" : sampleTimer ? "Pause" : "Resume";
+}
+function clock() {
+  const s = current;
+  let seconds =
+    s.seconds ??
+    Math.max(
+      0,
+      Math.floor(((s.end || Date.now()) - (s.start || Date.now())) / 1000),
+    );
+  el("elapsed").textContent =
+    s.start || sample()
+      ? Math.floor(seconds / 60) + "m " + (seconds % 60) + "s"
+      : "";
+}
+function checklist() {
+  const s = current;
+  const rows = Array.isArray(s.card?.steps)
+    ? s.card.steps.filter((x) => x && typeof x.step === "string").slice(0, 50)
+    : [];
+  const done = rows.filter((x) => x.status === "completed").length;
+  el("count").textContent = rows.length
+    ? done + " of " + rows.length + " complete"
+    : "No plan yet";
+  el("bar").max = rows.length || 1;
+  el("bar").value = done;
+  const running = s.phase === "running" && (sample() || online);
+  const title = {
+    completed: "Completed",
+    in_progress: "In progress",
+    pending: "Pending",
+    paused: "Last active step",
+  };
+  const list = el("steps");
+  const position = list.parentElement.scrollTop;
+  list.replaceChildren(
+    ...rows.map((step) => {
+      const state =
+        step.status === "completed"
+          ? "completed"
+          : step.status === "in_progress"
+            ? running
+              ? "in_progress"
+              : "paused"
+            : "pending";
+      const item = node("li", state);
+      item.setAttribute("aria-label", title[state] + " · " + step.step);
+      const mark = node("span", "marker", state === "paused" ? "Ⅱ" : "");
+      mark.setAttribute("aria-hidden", "true");
+      if (state === "completed") {
+        const check = document.createElementNS(
+          "http://www.w3.org/2000/svg",
+          "svg",
+        );
+        check.setAttribute("viewBox", "0 0 16 16");
+        const path = document.createElementNS(check.namespaceURI, "path");
+        path.setAttribute("d", "M3.5 8.5 6.5 11.5 12.5 4.5");
+        check.append(path);
+        mark.append(check);
+      }
+      item.append(mark, node("span", "", step.step));
+      return item;
+    }),
+  );
+  list.parentElement.scrollTop = position;
+  const note =
+    typeof s.card?.markdown === "string"
+      ? s.card.markdown
+          .replace(/<progress\b[^>]*>.*?<\/progress>/gis, "")
+          .trim()
+      : "";
+  el("note").textContent =
+    note ||
+    (rows.length
+      ? ""
+      : s.run
+        ? "Waiting for the agent to report a plan."
+        : "For multi-step work, the agent’s plan will appear here. Quick replies may have no checklist.");
+  const stamp = {
+    running: "In progress",
+    sending: "Sending…",
+    stopping: "Stopping…",
+    finished: "Run ended",
+    stopped: "Stopped",
+    error: "Run failed",
+    paused: "Sample paused",
+    idle: "",
+  }[s.phase];
+  const when = s.card?.updatedAt
+    ? "Updated " +
+      new Date(s.card.updatedAt).toLocaleTimeString([], {
+        hour: "numeric",
+        minute: "2-digit",
+      })
+    : "";
+  el("stamp").textContent =
+    !online && !sample() && sessions.has(s.key)
+      ? "Disconnected · Last known progress"
+      : [stamp, when].filter(Boolean).join("  ·  ");
+  clock();
+}
+function paint() {
+  el("title").textContent = current.title;
+  el("title").title = current.title;
+  el("badge").hidden = !sample();
+  el("example").setAttribute("aria-current", String(sample()));
+  el("recent").replaceChildren(
+    ...Array.from(sessions.values())
+      .reverse()
+      .map((s) => {
+        const b = node("button", "", s.title);
+        b.title = s.title;
+        b.setAttribute("aria-current", String(s === current));
+        b.onclick = () => select(s);
+        return b;
+      }),
+  );
+  if (!sessions.size) el("recent").append(node("p", "", "No objectives yet"));
+  showFeed(true);
+  showControls();
+  checklist();
+}
+function advance(step) {
+  current.seconds = step * 5;
+  current.card = {
+    steps: titles.map((text, i) => ({
+      step: text,
+      status: i < step ? "completed" : i === step ? "in_progress" : "pending",
+    })),
+  };
+  current.messages = [
+    {
+      role: "user",
+      content:
+        "When my PC wakes up, the app loses the conversation. Can you fix that and check that I won’t get duplicate replies?",
+    },
+  ];
+  current.messages.push({
+    role: "assistant",
+    content:
+      "I’ll reproduce it with an active conversation, then test the repair across two sleep cycles.",
+  });
+  if (step >= 2)
+    current.messages.push({
+      role: "assistant",
+      content:
+        "I reproduced it. The old connection was still marked as open after the PC woke up.",
+    });
+  if (step >= 3)
+    current.messages.push({
+      role: "assistant",
+      content:
+        "The conversation now returns after wake. I’m checking that each reply appears only once.",
+    });
+  if (step >= titles.length) {
+    current.messages.push({
+      role: "assistant",
+      content:
+        "Both sleep cycles passed. The conversation returned each time, with no duplicate replies.",
+    });
+    clearInterval(sampleTimer);
+    sampleTimer = null;
+    current.phase = "finished";
+  }
+  paint();
+}
+function play() {
+  current.phase = "running";
+  sampleTimer = setInterval(() => {
+    current.seconds++;
+    if (current.seconds % 5 === 0) advance(current.seconds / 5);
+    else clock();
+  }, 1000);
+  showControls();
+  checklist();
+}
+function demo(step = 0) {
+  select(make("sample", "Reconnect after sleep"));
+  advance(step);
+  play();
+}
+el("play").onclick = () => {
+  if (current.phase === "finished") return demo();
+  if (!sampleTimer) return play();
+  clearInterval(sampleTimer);
+  sampleTimer = null;
+  current.phase = "paused";
+  showControls();
+  checklist();
+};
+el("example").onclick = el("try").onclick = () => demo(2);
+el("replay").onclick = () => demo();
+el("new").onclick = newObjective;
+el("prompt").oninput = showControls;
+el("prompt").onkeydown = (e) => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+    e.preventDefault();
+    if (!current.run && !el("submit").disabled) send();
+  }
+};
+document.addEventListener("keydown", (e) => {
+  if (e.ctrlKey && e.key.toLowerCase() === "n" && !el("config").open) {
+    e.preventDefault();
+    newObjective();
+  }
+});
+setInterval(clock, 1000);
+
+function valid(s, id) {
+  return online && epoch === id && sessions.get(s.key) === s;
+}
+function failure(error) {
+  return String(error?.message || "Request failed.").replace(
+    /^Error invoking remote method '[^']+': (?:Error: )?/,
+    "",
+  );
+}
+function notify(s, text) {
+  s.notice = text;
+  if (current === s) showControls();
+}
+async function loadPlan(s, id = epoch) {
+  if (!hasProgress || !valid(s, id)) return;
+  const revision = ++s.update;
+  try {
+    const result = await api.request("plan", s.key);
+    if (!valid(s, id) || revision !== s.update) return;
+    if (result.card && result.card.sessionKey !== s.key)
+      throw new Error("Unmatched progress.");
+    if (
+      result.card &&
+      result.card.revision === s.previousRevision &&
+      result.card.updatedAt === s.previousTime
+    )
+      return;
+    if (result.card || !s.transient) s.card = result.card;
+    if (result.card) s.transient = false;
+    if (s === current) checklist();
+  } catch (e) {
+    if (valid(s, id) && revision === s.update)
+      notify(s, "Checklist unavailable. " + failure(e));
+  }
+}
+async function subscribe(s) {
+  if (s.subscribed === epoch) return;
+  const id = epoch;
+  await api.request("subscribe", s.key);
+  if (valid(s, id)) s.subscribed = id;
+}
+async function restore(s) {
+  const id = epoch;
+  const request = ++s.fetch;
+  s.loading = true;
+  notify(s, "");
+  try {
+    await subscribe(s);
+    if (!valid(s, id) || request !== s.fetch) return;
+    const seq = s.seq;
+    const result = await api.request("history", s.key);
+    if (!valid(s, id) || request !== s.fetch || seq !== s.seq) return;
+    if (result.sessionKey && result.sessionKey !== s.key)
+      throw new Error("Unmatched conversation.");
+    s.messages = Array.isArray(result.messages) ? result.messages : [];
+    const active = result.inFlightRun;
+    if (active?.runId) {
+      s.run = active.runId;
+      s.live = active.text || "";
+      s.phase = "running";
+      s.end = null;
+      s.start = active.startedAt;
+      if (active.plan?.steps) {
+        s.transient = true;
+        s.card = {
+          steps: active.plan.steps,
+          markdown: active.plan.explanation,
+        };
+      }
+    } else if (s.phase === "unknown") {
+      s.live = "";
+      s.run = null;
+      s.phase = "idle";
+      s.start = null;
+    }
+    if (s === current) paint();
+    await loadPlan(s, id);
+  } catch (e) {
+    if (valid(s, id) && request === s.fetch) notify(s, failure(e));
+  } finally {
+    if (request === s.fetch) {
+      s.loading = false;
+      if (s === current) showControls();
+    }
+  }
+}
+async function send() {
+  const s = current;
+  const text = el("prompt").value.trim();
+  if (!text || sample() || s.run || s.loading) return;
+  if (!online) return settings();
+  const id = epoch;
+  const run = crypto.randomUUID();
+  const isNew = !sessions.has(s.key);
+  if (isNew) {
+    s.title = text.replace(/\s+/g, " ").slice(0, 64);
+    sessions.set(s.key, s);
+    save();
+  }
+  s.run = run;
+  s.phase = "sending";
+  s.seq = -1;
+  s.fetch++;
+  s.update++;
+  s.previousRevision = s.card?.revision;
+  s.previousTime = s.card?.updatedAt;
+  s.card = null;
+  s.transient = false;
+  s.end = null;
+  s.start = Date.now();
+  s.notice = "";
+  s.draft = "";
+  el("prompt").value = "";
+  const body = text + (el("tracking").checked ? instruction : "");
+  s.messages.push({ role: "user", content: text });
+  paint();
+  try {
+    await subscribe(s);
+    if (!valid(s, id) || s.run !== run) return;
+    const reply = await api.request("send", s.key, body, run);
+    if (!valid(s, id) || s.run !== run) return;
+    if (["error", "timeout"].includes(reply?.status))
+      throw new Error("Couldn’t confirm the run. Refresh before retrying.");
+    s.run = reply?.runId || run;
+    s.phase = "running";
+    if (!hasProgress)
+      notify(
+        s,
+        "This gateway doesn’t advertise saved checklists. Live plans may still appear.",
+      );
+    if (s === current) {
+      showControls();
+      checklist();
+    }
+  } catch (e) {
+    if (!valid(s, id) || s.run !== run) return;
+    s.run = null;
+    s.phase = "error";
+    s.end = Date.now();
+    s.messages.pop();
+    s.draft =
+      text +
+      ((s === current ? el("prompt").value : s.draft)
+        ? "\n" + (s === current ? el("prompt").value : s.draft)
+        : "");
+    if (current === s) el("prompt").value = s.draft;
+    notify(s, failure(e) + " Check the conversation before retrying.");
+    if (current === s) paint();
+  }
+}
+el("submit").onclick = send;
+el("refresh").onclick = () => restore(current);
+el("stop").onclick = async () => {
+  const s = current;
+  const run = s.run;
+  if (!run || !online) return;
+  s.phase = "stopping";
+  showControls();
+  checklist();
+  try {
+    const result = await api.request("stop", s.key, run);
+    if (s.run !== run) return;
+    if (!result?.aborted) throw new Error("Stop wasn’t confirmed.");
+    s.run = null;
+    s.end = Date.now();
+    s.phase = "stopped";
+    await restore(s);
+  } catch (e) {
+    if (s.run === run) {
+      s.phase = "running";
+      notify(s, failure(e));
+    }
+  }
+  if (s === current) paint();
+};
+api.onEvent((name, p) => {
+  const s = sessions.get(p.sessionKey);
+  if (!s || !online) return;
+  if (name === "progressCard.changed") {
+    if (p.revision === null) {
+      s.update++;
+      s.card = null;
+      s.transient = false;
+      if (s === current) checklist();
+    } else loadPlan(s);
+    return;
+  }
+  if (!s.run || (p.runId && s.run !== p.runId)) return;
+  if (name === "plan" && Array.isArray(p.steps)) {
+    s.update++;
+    s.card = { steps: p.steps, markdown: p.markdown, updatedAt: Date.now() };
+    s.transient = true;
+    if (s === current) checklist();
+    return;
+  }
+  if (name !== "chat" || (typeof p.seq === "number" && p.seq <= s.seq)) return;
+  if (typeof p.seq === "number") s.seq = p.seq;
+  if (p.state === "delta") {
+    s.live =
+      rowText(p.message) || (p.replace ? "" : s.live) + (p.deltaText || "");
+    if (s === current) showFeed();
+  } else if (["final", "error", "aborted"].includes(p.state)) {
+    s.phase =
+      p.state === "final"
+        ? "finished"
+        : p.state === "error"
+          ? "error"
+          : "stopped";
+    s.end = Date.now();
+    s.run = null;
+    s.fetch++;
+    s.loading = false;
+    const text = rowText(p.message) || s.live;
+    if (text) s.messages.push({ role: "assistant", content: text });
+    s.live = "";
+    if (p.state === "error")
+      notify(s, p.errorMessage || "Run failed. Check the gateway.");
+    if (s === current) paint();
+    loadPlan(s);
+  }
+});
+function state(value) {
+  el("state").textContent = value;
+  el("settings").dataset.live = String(online);
+  el("disconnect").hidden = !online;
+}
+api.onState((value) => {
+  if (value === "connecting") state("Connecting…");
+  if (value !== "disconnected") return;
+  online = false;
+  epoch++;
+  for (const s of sessions.values()) {
+    s.loading = false;
+    if (s.run) {
+      s.phase = "unknown";
+      s.end = Date.now();
+      s.notice =
+        "Connection lost. Reconnect to check this run before sending more work.";
+    }
+  }
+  state("Disconnected");
+  if (current && !sample()) paint();
+});
+function settings() {
+  el("issue").textContent = "";
+  el("config").showModal();
+  el("token").focus();
+}
+el("setup").onclick = el("settings").onclick = settings;
+el("cancel").onclick = () => el("config").close();
+el("config").onclose = () => {
+  el("token").value = "";
+};
+el("disconnect").onclick = async () => {
+  await api.disconnect();
+  el("config").close();
+};
+el("link").onsubmit = async (e) => {
+  e.preventDefault();
+  const port = Number(el("port").value);
+  const previous = current.key;
+  const draft = !sessions.has(previous) && !sample() ? el("prompt").value : "";
+  el("connect").disabled = true;
+  el("issue").textContent = "Connecting…";
+  try {
+    const response = await api.connect(el("token").value, port);
+    epoch++;
+    online = true;
+    hasProgress = response.progress;
+    readRecent(port);
+    state("Connected");
+    el("issue").textContent = "";
+    el("config").close();
+    if (draft || !sessions.size) {
+      newObjective();
+      el("prompt").value = draft;
+      showControls();
+    } else
+      select(sessions.get(previous) || Array.from(sessions.values()).at(-1));
+    save();
+  } catch (e2) {
+    el("issue").textContent = failure(e2);
+  } finally {
+    el("connect").disabled = false;
+    el("token").value = "";
+  }
+};
+el("port").value = localStorage.getItem("bridge.port") || 18789;
+readRecent(el("port").value);
+state("Disconnected");
+newObjective();

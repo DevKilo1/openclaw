@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'none'; base-uri 'none'"
+    />
+    <title>Bridge</title>
+    <link rel="stylesheet" href="style.css" />
+    <script defer src="renderer.js"></script>
+  </head>
+  <body>
+    <nav>
+      <div class="brand">
+        <img src="bridge.svg" width="35" height="35" alt="" />Bridge
+      </div>
+      <button id="new" title="New objective (Ctrl+N)">
+        <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>New
+        objective
+      </button>
+      <div class="eyebrow">Recent objectives</div>
+      <div id="recent"></div>
+      <button id="example">
+        <svg viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="9" />
+          <path d="m10 8 6 4-6 4z" /></svg
+        >Sample run
+      </button>
+      <button id="settings">
+        <span class="signal"></span
+        ><span>OpenClaw<small id="state">Disconnected</small></span>
+        <svg viewBox="0 0 24 24">
+          <path d="M4 7h7m4 0h5M4 17h3m4 0h9" />
+          <circle cx="13" cy="7" r="2.4" />
+          <circle cx="9" cy="17" r="2.4" />
+        </svg>
+      </button>
+    </nav>
+    <main>
+      <header>
+        <h1 id="title">New objective</h1>
+        <span id="badge" hidden>Sample</span>
+      </header>
+      <div id="feed" role="log" aria-label="Conversation"></div>
+      <div id="welcome">
+        <img width="57" height="57" src="bridge.svg" alt="" />
+        <h2>What should we work on?</h2>
+        <p id="intro">
+          Connect to OpenClaw on this PC to start an objective, or explore the
+          checklist with a sample run.
+        </p>
+        <div>
+          <button class="primary" id="setup">Connect OpenClaw</button
+          ><button id="try">Try a sample</button>
+        </div>
+      </div>
+      <footer>
+        <div id="feedback" role="status" hidden></div>
+        <div id="demoControls" hidden>
+          <span>Offline sample · No real actions</span>
+          <button id="replay">Restart</button
+          ><button class="primary" id="play">Pause</button>
+        </div>
+        <div id="composer">
+          <textarea
+            id="prompt"
+            maxlength="31500"
+            rows="3"
+            aria-label="Message"
+            placeholder="Describe an objective…"
+          ></textarea>
+          <div id="tools">
+            <label
+              title="For multi-step work, ask the agent to keep its progress card updated."
+              ><input id="tracking" type="checkbox" checked /> Request
+              checklist</label
+            >
+            <button
+              id="submit"
+              class="primary"
+              title="Send (Enter)"
+              aria-label="Send"
+            >
+              <svg viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7" /></svg>
+            </button>
+            <button id="stop" class="primary" hidden>Stop run</button>
+          </div>
+        </div>
+      </footer>
+    </main>
+    <aside>
+      <header>
+        <svg viewBox="0 0 24 24">
+          <path
+            d="m3 6 2 2 3-4m-5 9 2 2 3-4m-5 9 2 2 3-4M12 6h9m-9 7h9m-9 7h9"
+          />
+        </svg>
+        <h2>Checklist</h2>
+        <button
+          id="refresh"
+          title="Refresh from OpenClaw"
+          aria-label="Refresh from OpenClaw"
+        >
+          <svg viewBox="0 0 24 24">
+            <path d="M20 11a8 8 0 1 0-2 6m2-13v7h-7" />
+          </svg>
+        </button>
+      </header>
+      <div id="progress" aria-live="polite">
+        <div id="headline">
+          <strong id="count">No plan yet</strong><small id="elapsed"></small>
+        </div>
+        <progress
+          id="bar"
+          value="0"
+          max="1"
+          aria-label="Completed steps"
+        ></progress>
+      </div>
+      <div id="scroll">
+        <ol id="steps" aria-label="Plan"></ol>
+        <p id="note"></p>
+      </div>
+      <div id="stamp"></div>
+    </aside>
+    <dialog id="config" aria-labelledby="config-title">
+      <form id="link">
+        <h2 id="config-title">Local OpenClaw gateway</h2>
+        <p>
+          Start your gateway on this computer. Bridge requests read and write
+          access for chat and progress. Your gateway controls what the agent can
+          do.
+        </p>
+        <label
+          >Port on 127.0.0.1<input
+            id="port"
+            type="number"
+            value="18789"
+            min="1"
+            max="65535"
+            required
+        /></label>
+        <label
+          >Gateway token<input
+            id="token"
+            type="password"
+            placeholder="If required by your gateway"
+            autocomplete="off"
+            maxlength="8192"
+        /></label>
+        <p>
+          The token stays in memory during sign-in. The desktop device key and
+          recent objective titles stay on this PC.
+        </p>
+        <div id="issue" role="alert"></div>
+        <div class="actions">
+          <button id="disconnect" type="button">Disconnect</button
+          ><button id="cancel" type="button">Close</button
+          ><button class="primary" id="connect" type="submit">Connect</button>
+        </div>
+      </form>
+    </dialog>
+  </body>
+</html>
