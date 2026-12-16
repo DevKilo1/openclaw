@@ -4,11 +4,13 @@
     <meta charset="utf-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'none'; base-uri 'none'"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; form-action 'none'; base-uri 'none'"
     />
     <title>Bridge</title>
     <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="memories.css" />
     <script defer src="renderer.js"></script>
+    <script defer src="memories.js"></script>
   </head>
   <body>
     <nav>
@@ -18,6 +20,13 @@
       <button id="new" title="New objective (Ctrl+N)">
         <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>New
         objective
+      </button>
+      <button id="mem-open" title="Browse local memories (Ctrl+M)">
+        <svg viewBox="0 0 24 24">
+          <path
+            d="M3 6.5 12 2l9 4.5-9 4.6ZM3 12l9 4.6 9-4.6M3 17.5l9 4.5 9-4.5"
+          /></svg
+        >Memory
       </button>
       <div class="eyebrow">Recent objectives</div>
       <div id="recent"></div>
@@ -60,6 +69,8 @@
           ><button class="primary" id="play">Pause</button>
         </div>
         <div id="composer">
+          <div id="references" hidden></div>
+          <button id="recall-hint" hidden></button>
           <textarea
             id="prompt"
             maxlength="31500"
@@ -68,6 +79,17 @@
             placeholder="Describe an objective…"
           ></textarea>
           <div id="tools">
+            <button
+              id="attach"
+              title="Attach a memory or screenshot"
+              aria-label="Attach a memory"
+            >
+              <svg viewBox="0 0 24 24">
+                <path
+                  d="M21 11 12 20a6 6 0 0 1-9-9L13 1a4.3 4.3 0 0 1 6 6l-9 9a2.1 2.1 0 0 1-3-3l8-8"
+                />
+              </svg>
+            </button>
             <label
               title="For multi-step work, ask the agent to keep its progress card updated."
               ><input id="tracking" type="checkbox" checked /> Request
@@ -139,6 +161,133 @@
         <button id="quit" type="button">Quit Bridge</button>
         <button id="cancel" class="primary" type="button">Done</button>
       </div>
+    </dialog>
+    <dialog id="memories" aria-label="Memory">
+      <div class="mem-top">
+        <svg viewBox="0 0 24 24">
+          <path
+            d="M3 6.5 12 2l9 4.5-9 4.6ZM3 12l9 4.6 9-4.6M3 17.5l9 4.5 9-4.5"
+          />
+        </svg>
+        <h2>Memory</h2>
+        <span class="local">On this PC</span>
+        <button id="add-note" class="outline">New note</button
+        ><button id="capture" class="outline">Capture window</button>
+        <button id="import-image" class="primary">+ Add image</button>
+        <input
+          type="file"
+          accept="image/png,image/jpeg"
+          id="choose-image"
+          hidden
+        />
+        <button id="mem-close" aria-label="Close memory" class="square">
+          ×
+        </button>
+      </div>
+      <div id="mem-message" role="status" hidden></div>
+      <div id="mem-body">
+        <section id="catalog">
+          <div class="mem-controls">
+            <input
+              type="search"
+              id="mem-query"
+              placeholder="Try a detail, version or last month…"
+              maxlength="500"
+              aria-label="Search memory"
+            />
+            <div class="line">
+              <select id="project-filter" aria-label="Filter by project">
+                <option value="">All projects</option></select
+              ><span id="mem-count"></span>
+            </div>
+            <label id="auto-box" hidden
+              ><input type="checkbox" id="auto-recall" /><span
+                >Auto recall for this objective<small
+                  >When you ask “Do you remember…”, send the best match from
+                  this project, including images, to the model.</small
+                ></span
+              ></label
+            >
+            <button id="reset-filter" hidden>Clear similarity filter ×</button>
+          </div>
+          <div id="mem-list"></div>
+        </section>
+        <section id="mem-detail" aria-label="Selected memory"></section>
+      </div>
+      <form id="mem-form" hidden>
+        <div id="form-scroll">
+          <div id="editor-preview"></div>
+          <div id="fields">
+            <h2 id="edit-heading">New memory</h2>
+            <label
+              >Title<input
+                id="mem-title"
+                placeholder="What should I remember?"
+                maxlength="150"
+                required
+            /></label>
+            <div class="line">
+              <label
+                >Project<input
+                  id="mem-project"
+                  list="project-names"
+                  maxlength="80"
+                  required /></label
+              ><datalist id="project-names"></datalist
+              ><label
+                >Version or commit<input
+                  id="mem-version"
+                  maxlength="120"
+                  placeholder="Optional"
+              /></label>
+            </div>
+            <div class="line">
+              <label>Date<input id="mem-date" type="date" required /></label
+              ><label
+                >Milestone<select id="mem-status">
+                  <option>Unverified</option>
+                  <option>Prototype</option>
+                  <option>Tested</option>
+                  <option>Released</option>
+                  <option>Retired</option>
+                </select></label
+              >
+            </div>
+            <label
+              >Notes and feedback<textarea
+                rows="5"
+                id="mem-notes"
+                maxlength="6000"
+                placeholder="What changed? What did you like? Mention details such as movement that a still can't show."
+              ></textarea>
+            </label>
+            <label
+              >Tags<input
+                id="mem-tags"
+                placeholder="HUD, notifications, design"
+                maxlength="300"
+            /></label>
+            <label class="line" id="session-label"
+              ><input type="checkbox" id="mem-session" /> Link to the current
+              objective</label
+            >
+          </div>
+        </div>
+        <div class="form-actions">
+          <span
+            >Stored locally. Only attached memories are sent with a
+            message.</span
+          ><button id="cancel-memory" type="button">Cancel</button
+          ><button class="primary" id="save-memory" type="submit">
+            Save memory
+          </button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="zoom" aria-label="Full image">
+      <button id="zoom-close" class="square" aria-label="Close full image">
+        ×</button
+      ><img id="enlarged" alt="Full memory image" />
     </dialog>
   </body>
 </html>

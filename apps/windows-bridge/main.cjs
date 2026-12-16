@@ -2,6 +2,7 @@
 const {
   app,
   BrowserWindow,
+  nativeImage,
   ipcMain,
   session,
   Menu,
@@ -17,6 +18,9 @@ const { buildRequest, allowedSession } = require("./requests.cjs");
 const { startEngine, accountLogin, checkAccount } = require("./engine.cjs");
 const { prepare } = require("./prepare.cjs");
 
+const { memoryService } = require("./memory.cjs");
+const { captureWindow, allowWindowCapture } = require("./capture.cjs");
+let gatewayPolicy;
 const entry = path.join(__dirname, "index.html");
 const localUrl = pathToFileURL(entry).href;
 const packaged = app.isPackaged;
@@ -43,6 +47,42 @@ let win,
 let activity = { stage: 0, detail: "Checking the installed version" };
 let generation = 0;
 const lifecycle = new AbortController();
+const memories = memoryService({
+  root,
+  nativeImage,
+  files: packaged ? path.join(process.resourcesPath, "memory") : __dirname,
+  capture: () => captureWindow(win),
+  confirmDelete: async (title) =>
+    (
+      await dialog.showMessageBox(win, {
+        type: "warning",
+        message: "Forget this memory?",
+        detail:
+          "This removes “" +
+          title +
+          "” and its links from local memory. Sent messages and exported files remain.",
+        buttons: ["Cancel", "Forget memory"],
+        defaultId: 0,
+        cancelId: 0,
+      })
+    ).response === 1,
+  exportImage: async (bytes, ext) => {
+    const chosen = await dialog.showSaveDialog(win, {
+      title: "Save original screenshot",
+      defaultPath: "Bridge-" + Date.now() + "." + ext,
+      filters: [{ name: "Screenshot", extensions: [ext] }],
+    });
+    if (chosen.canceled || !chosen.filePath) {
+      return false;
+    }
+    await fs.promises
+      .writeFile(chosen.filePath, bytes, { flag: "wx" })
+      .catch(() => {
+        throw new Error("Choose a new, writable filename.");
+      });
+    return true;
+  },
+});
 app.setName("OpenClaw Bridge");
 app.setAppUserModelId("OpenClaw.Bridge.Desktop");
 
@@ -109,6 +149,7 @@ async function connect() {
     },
   });
   const hello = await gateway.connect(engine.token, engine.port);
+  gatewayPolicy = hello.policy;
   const account = await checkAccount(gateway);
   if (active !== generation || !engine.isAlive()) {
     throw new Error("The local engine stopped. Retry startup.");
@@ -235,6 +276,7 @@ async function quit() {
   lifecycle.abort();
   closeConnection();
   await engine?.stop();
+  await memories.close().catch(() => {});
   tray?.destroy();
   app.quit();
 }
@@ -249,8 +291,8 @@ if (!app.requestSingleInstanceLock()) {
     }
   });
   app.whenReady().then(() => {
-    session.defaultSession.setPermissionRequestHandler((_web, _perm, cb) =>
-      cb(false),
+    session.defaultSession.setPermissionRequestHandler((web, perm, cb) =>
+      cb(allowWindowCapture(web, perm)),
     );
     session.defaultSession.setPermissionCheckHandler(() => false);
     win = new BrowserWindow({
@@ -292,6 +334,7 @@ if (!app.requestSingleInstanceLock()) {
         }
       });
     }
+    handle("memory", (action, arg) => memories.dispatch(action, arg));
     handle("snapshot", () => activity);
     handle("retry", () => {
       if (activity.error) {
@@ -321,7 +364,17 @@ if (!app.requestSingleInstanceLock()) {
         throw new Error("Sign in with ChatGPT first.");
       }
       const [method, params] = buildRequest(...args);
-      return gateway.request(method, params);
+      const active = gateway;
+      const request =
+        method === "chat.send"
+          ? await memories.attach(params, args[4], gatewayPolicy)
+          : params;
+      if (active !== gateway) {
+        throw new Error(
+          "Connection changed. Review the conversation before retrying.",
+        );
+      }
+      return active.request(method, request);
     });
     win.once("ready-to-show", show);
     win.loadFile(entry).then(() => boot());

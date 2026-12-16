@@ -68,7 +68,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("payload", type=Path, help="Assembled program directory containing Bridge.exe")
     parser.add_argument("outfile", type=Path, help="Destination installer .exe outside the payload")
-    parser.add_argument("--version", default="0.2.0")
+    parser.add_argument("--version", default="0.3.0")
     parser.add_argument("--icon", required=True, type=Path, help="Windows .ico file")
     parser.add_argument("--art", required=True, type=Path, help="164 x 314 BMP rendered from art.svg")
     args = parser.parse_args()

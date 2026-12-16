@@ -14,6 +14,8 @@ const wrongRevision =
 const unmanaged =
   "The src folder does not match this managed installation. Check its path and contents before retrying.";
 const active = new Set();
+const isRevision = (value) =>
+  typeof value === "string" && /^[0-9a-f]{40}$/.test(value);
 const buildLabels = new Map([
   ["native-protocol", "Preparing the gateway protocol"],
   ["runtime:scripts:check", "Checking the OpenClaw runtime scripts"],
@@ -187,11 +189,100 @@ function run(file, args, { cwd, env, signal }, hint, onProgress) {
   });
 }
 
+async function upgradeDesktop({
+  git,
+  checkClean,
+  report,
+  state,
+  revision,
+  save,
+}) {
+  const previous = state.revision;
+  const ref = "refs/remotes/origin/custom";
+  const head = await git(["rev-parse", "HEAD"]);
+  const pending = state.upgradingTo === revision;
+  if (head !== previous && !(pending && head === revision)) {
+    throw new Error(wrongRevision);
+  }
+  const tracked = await git(["rev-parse", ref]);
+  if (tracked !== previous && tracked !== revision) {
+    throw new Error(wrongRevision);
+  }
+  report(0, "Checking the Bridge update at " + revision.slice(0, 9));
+  if (!pending) {
+    await git(
+      [
+        "fetch",
+        "--no-tags",
+        "--no-recurse-submodules",
+        "--no-write-fetch-head",
+        "--depth=8",
+        "origin",
+        revision,
+      ],
+      "Could not fetch the pinned Bridge update. Check the connection and retry.",
+    );
+  }
+  await git(["merge-base", "--is-ancestor", previous, revision], wrongRevision);
+  await git(
+    [
+      "diff",
+      "--quiet",
+      "--no-ext-diff",
+      "--no-renames",
+      "--ignore-submodules=none",
+      previous,
+      revision,
+      "--",
+      ".",
+      ":(top,exclude)apps/windows-bridge/**",
+    ],
+    "The update changes OpenClaw outside the desktop app. This installer cannot reuse the existing engine.",
+  );
+  if (!pending) {
+    state.upgradingTo = revision;
+    await save(state.stage);
+  }
+  if (head !== revision) {
+    await checkClean();
+    if (
+      (await git(["branch", "--show-current"])) !== "custom" ||
+      (await git(["rev-parse", "HEAD"])) !== previous
+    ) {
+      throw new Error(wrongRevision);
+    }
+    report(0, "Updating Bridge in the existing checkout");
+    await git(
+      [
+        "merge",
+        "--ff-only",
+        "--no-autostash",
+        "--no-overwrite-ignore",
+        revision,
+      ],
+      "Git could not fast-forward Bridge. Check for local changes or conflicting files in src before retrying.",
+    );
+  }
+  if (
+    (await git(["branch", "--show-current"])) !== "custom" ||
+    (await git(["rev-parse", "HEAD"])) !== revision
+  ) {
+    throw new Error(wrongRevision);
+  }
+  await checkClean();
+  if (tracked !== revision) {
+    await git(["update-ref", ref, revision, previous]);
+  }
+  state.revision = revision;
+  delete state.upgradingTo;
+  await save(state.stage);
+}
+
 async function prepare({ root, runtime, revision, report = () => {}, signal }) {
   if (
     !path.isAbsolute(root) ||
     !path.isAbsolute(runtime) ||
-    !/^[0-9a-f]{40}$/.test(revision)
+    !isRevision(revision)
   ) {
     throw new Error("Invalid Bridge setup paths or revision.");
   }
@@ -224,7 +315,10 @@ async function prepare({ root, runtime, revision, report = () => {}, signal }) {
       ) {
         throw new Error(unmanaged);
       }
-      if (state.revision !== revision) {
+      if (
+        !isRevision(state.revision) ||
+        (state.upgradingTo !== undefined && state.upgradingTo !== revision)
+      ) {
         throw new Error(wrongRevision);
       }
     } else {
@@ -307,6 +401,10 @@ async function prepare({ root, runtime, revision, report = () => {}, signal }) {
         throw new Error(changed);
       }
       await checkClean();
+      if (state.revision !== revision) {
+        state.revision = revision;
+        await save("fetch");
+      }
       await git(["config", "--local", "core.longpaths", "true"]);
       await git(["config", "--local", "core.autocrlf", "false"]);
       const remotes = (await git(["remote"])).split(/\r?\n/);
@@ -364,9 +462,6 @@ async function prepare({ root, runtime, revision, report = () => {}, signal }) {
     } else if (branch !== "custom") {
       throw new Error(wrongRevision);
     }
-    if ((await git(["rev-parse", "HEAD"])) !== revision) {
-      throw new Error(wrongRevision);
-    }
     if (
       (await git(["remote", "get-url", "--all", "origin"])) !== origin ||
       (await git(["remote", "get-url", "--all", "upstream"])) !== upstream ||
@@ -376,6 +471,11 @@ async function prepare({ root, runtime, revision, report = () => {}, signal }) {
       throw new Error(unmanaged);
     }
     await checkClean();
+    if (state.revision !== revision) {
+      await upgradeDesktop({ git, checkClean, report, state, revision, save });
+    } else if ((await git(["rev-parse", "HEAD"])) !== revision) {
+      throw new Error(wrongRevision);
+    }
     for (const name of ["package.json", "pnpm-lock.yaml", "openclaw.mjs"]) {
       if (!(await stat(path.join(src, name)))?.isFile()) {
         throw new Error(unmanaged);

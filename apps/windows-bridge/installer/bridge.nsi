@@ -29,7 +29,7 @@ VIAddVersionKey /LANG=1033 "LegalCopyright" "Distributed with the included licen
 !define MUI_WELCOMEFINISHPAGE_BITMAP "${ART}"
 !define MUI_UNWELCOMEFINISHPAGE_BITMAP "${ART}"
 !define MUI_WELCOMEPAGE_TITLE "Install OpenClaw Bridge"
-!define MUI_WELCOMEPAGE_TEXT "Bridge brings the desktop app and your OpenClaw gateway together.$\r$\n$\r$\nSetup installs Bridge for this Windows account and adds shortcuts to the desktop and Start menu. Close any running copy of Bridge before continuing.$\r$\n$\r$\nKeep this PC online during the first launch. Bridge will finish preparing the fork and its dependencies.$\r$\n$\r$\nLicense notices are included in the program folder."
+!define MUI_WELCOMEPAGE_TEXT "Bridge brings the desktop app and your OpenClaw gateway together.$\r$\n$\r$\nSetup installs Bridge for this Windows account and adds shortcuts to the desktop and Start menu. Quit Bridge from its system tray icon before continuing.$\r$\n$\r$\nKeep this PC online during the first launch. Bridge will finish preparing the fork and its dependencies.$\r$\n$\r$\nLicense notices are included in the program folder."
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_TITLE "Bridge is installed"
@@ -37,7 +37,7 @@ VIAddVersionKey /LANG=1033 "LegalCopyright" "Distributed with the included licen
 !define MUI_FINISHPAGE_RUN "$INSTDIR\Bridge.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "Launch Bridge"
 !insertmacro MUI_PAGE_FINISH
-!define MUI_UNCONFIRMPAGE_TEXT_TOP "This removes the program files and shortcuts installed by OpenClaw Bridge. Close Bridge before continuing. Your OpenClaw workspace, source checkout, conversations and local profile will be kept."
+!define MUI_UNCONFIRMPAGE_TEXT_TOP "This removes the program files and shortcuts installed by OpenClaw Bridge. Quit Bridge before continuing. Your workspace, checkout, conversations, saved memories and profile will be kept."
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_UNPAGE_FINISH

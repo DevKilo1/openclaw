@@ -3,6 +3,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
+const { execFileSync } = require("node:child_process");
 const os = require("node:os");
 const path = require("node:path");
 const { prepare } = require("./prepare.cjs");
@@ -166,17 +167,170 @@ fixtureTest(
       await flag("dirty", change);
       await assert.rejects(prepare(config), /changes/);
     }
-    await assert.rejects(
-      prepare({ ...config, revision: "b".repeat(40) }),
-      /different branch/,
-    );
     await flag("dirty", "");
+    await fs.writeFile(path.join(src, ".git", "pin"), "b".repeat(40));
+    await assert.rejects(prepare(config), /different branch/);
+    await fs.writeFile(path.join(src, ".git", "pin"), revision);
     await fs.writeFile(path.join(src, ".git", "origin"), "other");
     await assert.rejects(prepare(config), /managed installation/);
     assert.doesNotMatch(
       (await history()).slice(before.length),
       /install|switch|fetch|reset|clean/,
     );
+  },
+);
+
+async function localRelease(t) {
+  const sample = await fixture(t);
+  const { root, config, src } = sample;
+  const remote = path.join(root, "test.git");
+  const git = (cwd, args, input) =>
+    execFileSync("git", args, {
+      cwd,
+      input,
+      encoding: "utf8",
+      env: {
+        HOME: root,
+        PATH: "/usr/bin:/bin",
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_AUTHOR_NAME: "Test",
+        GIT_AUTHOR_EMAIL: "test@example.invalid",
+        GIT_COMMITTER_NAME: "Test",
+        GIT_COMMITTER_EMAIL: "test@example.invalid",
+      },
+    }).trim();
+  git(root, ["init", "--bare", "--quiet", remote]);
+  const add = (file, content) => {
+    const blob = git(remote, ["hash-object", "-w", "--stdin"], content);
+    git(remote, ["update-index", "--add", "--cacheinfo", "100644", blob, file]);
+  };
+  const release = (parent, files) => {
+    for (const [name, content] of Object.entries(files)) {
+      add(name, content);
+    }
+    const commit = git(remote, [
+      "commit-tree",
+      git(remote, ["write-tree"]),
+      "-m",
+      "Fixture release",
+      ...(parent ? ["-p", parent] : []),
+    ]);
+    git(remote, ["update-ref", "refs/heads/custom", commit]);
+    return commit;
+  };
+  const file = "apps/windows-bridge/preview.js";
+  const first = release(null, {
+    ".gitignore": "dist/\nnode_modules/\n*.log\n",
+    "package.json": "{}",
+    "openclaw.mjs": "export {};",
+    "pnpm-lock.yaml": "lockfileVersion: '9.0'",
+    [file]: "initial",
+  });
+  const next = release(first, { [file]: "updated" });
+  const gitPath = path.join(config.runtime, "git", "cmd", "git.exe");
+  await fs.writeFile(
+    gitPath,
+    `#!/bin/sh
+set -e
+echo "git.exe $5" >> ../calls
+if [ "$5" = fetch ]; then
+  test ! -f ../offline
+  exec git -c "url.$PWD/../test.git.insteadOf=https://github.com/DevKilo1/openclaw.git" "$@"
+fi
+git "$@"
+if [ "$5" = merge ] && [ -f ../interrupt ]; then exit 128; fi
+`,
+  );
+  const install = (pin) => prepare({ ...config, revision: pin });
+  await install(first);
+  return {
+    ...sample,
+    install,
+    first,
+    next,
+    file,
+    release,
+    sourceGit: (...args) => git(src, args),
+  };
+}
+
+fixtureTest(
+  "real shallow Git upgrade resumes after the fast-forward and preserves the existing build",
+  async (t) => {
+    const { src, root, first, next, file, history, flag, sourceGit, install } =
+      await localRelease(t);
+    assert.equal(sourceGit("rev-parse", "--is-shallow-repository"), "true");
+    const before = await history();
+    await flag("offline");
+    await assert.rejects(install(next), /pinned Bridge update/);
+    assert.equal(sourceGit("rev-parse", "HEAD"), first);
+    await fs.unlink(path.join(root, "offline"));
+    await flag("interrupt");
+    await assert.rejects(install(next), /fast-forward/);
+    assert.equal(sourceGit("rev-parse", "HEAD"), next);
+    await flag("offline");
+    assert.equal(await install(next), src);
+    assert.equal(sourceGit("rev-parse", "origin/custom"), next);
+    assert.equal(await fs.readFile(path.join(src, file), "utf8"), "updated");
+    const receipt = JSON.parse(
+      await fs.readFile(path.join(root, "bridge-source-v1.json"), "utf8"),
+    );
+    assert.equal(receipt.revision, next);
+    assert.equal(receipt.stage, "ready");
+    assert.equal(receipt.upgradingTo, undefined);
+    assert.equal(await install(next), src);
+    const calls = (await history()).slice(before.length);
+    assert.equal((calls.match(/git.exe merge\n/g) || []).length, 1);
+    assert.doesNotMatch(calls, /reset|stash|git.exe switch|pnpm.exe/);
+  },
+);
+
+fixtureTest(
+  "a pinned upgrade refuses local edits, incorrect HEADs, engine changes and unrelated history",
+  async (t) => {
+    const { src, first, next, history, file, release, sourceGit, install } =
+      await localRelease(t);
+    const engine = release(next, { "openclaw.mjs": "changed" });
+    await assert.rejects(install(engine), /outside the desktop/);
+    const unrelated = release(null, { [file]: "unrelated" });
+    await assert.rejects(install(unrelated), /different branch/);
+    assert.equal(sourceGit("rev-parse", "HEAD"), first);
+    assert.equal(sourceGit("rev-parse", "origin/custom"), first);
+    const before = await history();
+    const edited = path.join(src, file);
+    await fs.writeFile(edited, "local edits");
+    await assert.rejects(install(next), /changes/);
+    assert.equal(await fs.readFile(edited, "utf8"), "local edits");
+    await fs.writeFile(edited, "initial");
+    sourceGit("commit", "--quiet", "--allow-empty", "-m", "Local work");
+    const local = sourceGit("rev-parse", "HEAD");
+    await assert.rejects(install(next), /different branch/);
+    assert.equal(sourceGit("rev-parse", "HEAD"), local);
+    assert.doesNotMatch((await history()).slice(before.length), /fetch|merge/);
+  },
+);
+
+fixtureTest(
+  "an ignored file blocks an upgrade until moved and missing build output is rebuilt",
+  async (t) => {
+    const { src, first, next, history, release, sourceGit, install } =
+      await localRelease(t);
+    const name = "apps/windows-bridge/fixture.log";
+    const target = release(next, { [name]: "release" });
+    const local = path.join(src, name);
+    await fs.writeFile(local, "protected");
+    await assert.rejects(install(target), /fast-forward/);
+    assert.equal(sourceGit("rev-parse", "HEAD"), first);
+    assert.equal(await fs.readFile(local, "utf8"), "protected");
+    await fs.rename(local, local + ".saved.log");
+    await fs.unlink(path.join(src, "dist", "entry.mjs"));
+    const before = await history();
+    assert.equal(await install(target), src);
+    assert.equal(sourceGit("rev-parse", "HEAD"), target);
+    assert.equal(await fs.readFile(local, "utf8"), "release");
+    const calls = (await history()).slice(before.length);
+    assert.match(calls, /build:runtime/);
+    assert.doesNotMatch(calls, /fetch|pnpm.exe install/);
   },
 );
 

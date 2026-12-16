@@ -21,6 +21,12 @@ const files = [
   "gateway.cjs",
   "prepare.cjs",
   "requests.cjs",
+  "memory.cjs",
+  "vision.cjs",
+  "ocr.cjs",
+  "capture.cjs",
+  "memories.js",
+  "memories.css",
 ];
 async function pack(folder, electron, ico) {
   if (!folder || !electron || !ico) {
@@ -51,6 +57,16 @@ async function pack(folder, electron, ico) {
     throw new Error("Remove Electron's sample app from the payload.");
   }
   fs.mkdirSync(path.join(output, "resources"), { recursive: true });
+  fs.mkdirSync(resource("memory"), { recursive: true });
+  for (const file of [
+    "memory-worker.cjs",
+    "memory-store.cjs",
+    "requests.cjs",
+    "vision.cjs",
+    "recall.cjs",
+  ]) {
+    fs.copyFileSync(path.join(app, file), path.join(resource("memory"), file));
+  }
   const archive = resource("app.asar");
   const entries = files.map((n) => path.join(app, n));
   await asar.createPackageFromFiles(app, archive, entries);

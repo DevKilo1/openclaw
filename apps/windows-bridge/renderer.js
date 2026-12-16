@@ -42,6 +42,7 @@ function make(key, title) {
     title,
     messages: [],
     draft: "",
+    refs: [],
     phase: "idle",
     run: null,
     card: null,
@@ -69,6 +70,7 @@ function select(s) {
     el("scroll").scrollTop = 0;
   }
   current = s;
+  document.dispatchEvent(new Event("objective-changed"));
   el("prompt").value = s.draft;
   paint();
   if (online && sessions.has(s.key)) {
@@ -122,7 +124,7 @@ function rowText(m) {
     .map((p) => p.text)
     .join("\n");
 }
-function message(role, text) {
+function message(role, text, attachedTitles) {
   const item = node("div", "message " + role);
   if (role === "assistant") {
     const author = node("div", "author");
@@ -132,13 +134,33 @@ function message(role, text) {
     author.append(icon, "Bridge");
     item.append(author);
   }
+  const marker = text.indexOf("\n\n[Bridge memory references •");
+  const shown = role === "user" && marker > 0 ? text.slice(0, marker) : text;
   item.append(
     document.createTextNode(
-      role === "user" && text.endsWith(instruction)
-        ? text.slice(0, -instruction.length)
-        : text,
+      role === "user" && shown.endsWith(instruction)
+        ? shown.slice(0, -instruction.length)
+        : shown,
     ),
   );
+  if (role === "user") {
+    let labels = attachedTitles;
+    if (marker > 0) {
+      try {
+        const values = JSON.parse(
+          text.slice(text.indexOf("\n", marker + 2) + 1),
+        );
+        if (Array.isArray(values)) {
+          labels = values.slice(0, 2).map((r) => r.title);
+        }
+      } catch {
+        labels = ["Memory attached"];
+      }
+    }
+    if (labels?.length) {
+      item.prepend(node("small", "sent-ref", "Memory · " + labels.join(" + ")));
+    }
+  }
   return item;
 }
 function showFeed(force = false) {
@@ -148,7 +170,9 @@ function showFeed(force = false) {
   const rows = current.messages.filter(
     (m) => (m.role === "assistant" || m.role === "user") && rowText(m),
   );
-  feed.replaceChildren(...rows.map((m) => message(m.role, rowText(m))));
+  feed.replaceChildren(
+    ...rows.map((m) => message(m.role, rowText(m), m.memoryTitles)),
+  );
   if (current.live) {
     feed.append(message("assistant", current.live));
   }
@@ -180,6 +204,7 @@ function showFeed(force = false) {
   }
 }
 function showControls() {
+  document.dispatchEvent(new Event("chat-availability"));
   el("feedback").textContent = current.notice;
   el("feedback").hidden = !current.notice;
   el("demoControls").hidden = !sample();
@@ -443,7 +468,11 @@ el("prompt").addEventListener("keydown", (e) => {
   }
 });
 document.addEventListener("keydown", (e) => {
-  if (e.ctrlKey && e.key.toLowerCase() === "n" && !el("config").open) {
+  if (
+    e.ctrlKey &&
+    e.key.toLowerCase() === "n" &&
+    !document.querySelector("dialog[open]")
+  ) {
     e.preventDefault();
     newObjective();
   }
@@ -597,15 +626,43 @@ async function send() {
   s.notice = "";
   s.draft = "";
   el("prompt").value = "";
+  const references = s.refs;
+  s.refs = [];
+  document.dispatchEvent(new Event("objective-changed"));
   const body = text + (el("tracking").checked ? instruction : "");
-  s.messages.push({ role: "user", content: text });
+  const outgoing = {
+    role: "user",
+    content: text,
+    memoryTitles: references.map((r) => r.title),
+  };
+  s.messages.push(outgoing);
+  const project = s.autoRecall;
   paint();
   try {
     await subscribe(s);
     if (!valid(s, id) || s.run !== run) {
       return;
     }
-    const reply = await api.request("send", s.key, body, run);
+    if (!references.length && project && text.length <= 500) {
+      const match = await api.memory("suggest", { query: text, project });
+      if (!valid(s, id) || s.run !== run) {
+        return;
+      }
+      if (match && match.project === project && s.autoRecall === project) {
+        references.push(match);
+        outgoing.memoryTitles = [match.title];
+        if (current === s) {
+          showFeed();
+        }
+      }
+    }
+    const reply = await api.request(
+      "send",
+      s.key,
+      body,
+      run,
+      references.map((ref) => ({ id: ref.id, updatedAt: ref.updatedAt })),
+    );
     if (!valid(s, id) || s.run !== run) {
       return;
     }
@@ -632,6 +689,10 @@ async function send() {
     s.phase = "error";
     s.end = Date.now();
     s.messages.pop();
+    s.refs = references;
+    if (current === s) {
+      document.dispatchEvent(new Event("objective-changed"));
+    }
     s.draft =
       text +
       ((s === current ? el("prompt").value : s.draft)
