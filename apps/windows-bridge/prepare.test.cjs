@@ -1,14 +1,14 @@
 "use strict";
 
-const test = require("node:test");
+const { test: fixtureTest } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
-const { execFileSync } = require("node:child_process");
+const childProcess = require("node:child_process");
+const { execFileSync, spawn } = childProcess;
 const os = require("node:os");
 const path = require("node:path");
 const { prepare } = require("./prepare.cjs");
 const revision = "a".repeat(40);
-const fixtureTest = process.platform === "win32" ? test.skip : test;
 
 async function fixture(t) {
   const base = await fs.mkdtemp(
@@ -30,12 +30,24 @@ async function fixture(t) {
     fs.writeFile(path.join(root, name), value);
   await fs.mkdir(path.join(runtime, "git", "cmd"), { recursive: true });
   await fs.mkdir(root);
+  t.mock.method(require("node:fs"), "statfsSync", () => ({
+    bavail: 20n,
+    bsize: 1024n ** 3n,
+  }));
+  t.mock.method(childProcess, "spawn", (file, args, options) => {
+    if (!file.startsWith(runtime + path.sep)) {
+      return spawn(file, args, options);
+    }
+    return spawn(process.execPath, [file + ".cjs", ...args], {
+      ...options,
+      env: { ...options.env, TEST_GIT_PATH: process.env.PATH },
+    });
+  });
   for (const tool of ["node.exe", "pnpm.exe", "git/cmd/git.exe"]) {
     await fs.writeFile(
-      path.join(runtime, tool),
-      `#!${process.execPath}
-      const fs = require("node:fs");
-      const name = require("node:path").basename(process.argv[1]);
+      path.join(runtime, tool + ".cjs"),
+      `const fs = require("node:fs");
+      const name = require("node:path").basename(process.argv[1], ".cjs");
       const args = process.argv.slice(name==="git.exe" ? 6 : 2);
       const [op] = args;
       const read = (f) => fs.existsSync(f) ? fs.readFileSync(f,"utf8") : "";
@@ -43,6 +55,10 @@ async function fixture(t) {
       const dir = f => fs.mkdirSync(f,{recursive:true});
       if (process.env.OPENAI_API_KEY || process.env.NODE_OPTIONS || process.env.CI!=="1") process.exit(34);
       fs.appendFileSync("../calls",name+" "+args.join(" ")+"\\n");
+      const temp=process.env.TEMP;
+      if(!temp||temp!==process.env.TMP||temp!==process.env.TMPDIR||require("node:path").dirname(temp)!==require("node:path").resolve(".."))process.exit(35);
+      save(require("node:path").join(temp,"scratch"));
+      save("../last-temp",temp);
       if (name==="git.exe") {
         if(op==="init"){dir(".git");save(".git/branch","bridge-setup");}
         else if(op==="branch") console.log(read(".git/branch"));
@@ -66,6 +82,7 @@ async function fixture(t) {
       }
       if(name==="pnpm.exe" && op==="install") {
         if(!args.includes("--frozen-lockfile")) process.exit(12);
+        if(read("../disk-full")) {console.error("ENOSPC");process.exit(3);}
         if(read("../broken-install")) {console.error("ERR_PNPM_FETCH_401 private-credential");process.exit(2);}
         dir("node_modules/tsx");save("node_modules/tsx/package.json","{}");
         console.log("Progress: resolved 7, downloaded 5, added 2");
@@ -191,7 +208,9 @@ async function localRelease(t) {
       encoding: "utf8",
       env: {
         HOME: root,
-        PATH: "/usr/bin:/bin",
+        PATH: process.env.PATH,
+        SystemRoot: process.env.SystemRoot,
+        USERPROFILE: root,
         GIT_CONFIG_NOSYSTEM: "1",
         GIT_AUTHOR_NAME: "Test",
         GIT_AUTHOR_EMAIL: "test@example.invalid",
@@ -227,19 +246,25 @@ async function localRelease(t) {
     [file]: "initial",
   });
   const next = release(first, { [file]: "updated" });
-  const gitPath = path.join(config.runtime, "git", "cmd", "git.exe");
+  const gitPath = path.join(config.runtime, "git", "cmd", "git.exe.cjs");
   await fs.writeFile(
     gitPath,
-    `#!/bin/sh
-set -e
-echo "git.exe $5" >> ../calls
-if [ "$5" = fetch ]; then
-  test ! -f ../offline
-  exec git -c "url.$PWD/../test.git.insteadOf=https://github.com/DevKilo1/openclaw.git" "$@"
-fi
-git "$@"
-if [ "$5" = merge ] && [ -f ../interrupt ]; then exit 128; fi
-`,
+    `const fs = require("node:fs");
+    const args = process.argv.slice(2);
+    const op = args[4];
+    fs.appendFileSync("../calls","git.exe " + op + "\\n");
+    if (op === "fetch") {
+      if (fs.existsSync("../offline")) process.exit(128);
+      if (!args.includes(args.includes("--no-write-fetch-head") ? "--depth=64" : "--depth=1")) process.exit(42);
+      const url = require("node:url").pathToFileURL(require("node:path").resolve("../test.git")).href;
+      args.unshift("-c","url." + url + ".insteadOf=https://github.com/DevKilo1/openclaw.git");
+    }
+    const result = require("node:child_process").spawnSync("git", args, {
+      stdio: "inherit", windowsHide: true,
+      env: { ...process.env, PATH: process.env.TEST_GIT_PATH, GIT_CONFIG_NOSYSTEM: "1", GIT_ALLOW_PROTOCOL: "file" }
+    });
+    if (op === "merge" && fs.existsSync("../interrupt")) process.exit(128);
+    process.exit(result.status ?? 1);`,
   );
   const install = (pin) => prepare({ ...config, revision: pin });
   await install(first);
@@ -253,6 +278,50 @@ if [ "$5" = merge ] && [ -f ../interrupt ]; then exit 128; fi
     sourceGit: (...args) => git(src, args),
   };
 }
+
+fixtureTest(
+  "an already advanced clean checkout reconciles only a verified desktop pin",
+  async (t) => {
+    const {
+      root,
+      src,
+      first,
+      next,
+      install,
+      history,
+      sourceGit,
+      flag,
+      release,
+    } = await localRelease(t);
+    const updateHead = (pin) => {
+      sourceGit(
+        "fetch",
+        "--no-tags",
+        "--depth=64",
+        path.join(root, "test.git"),
+        pin,
+      );
+      sourceGit("merge", "--ff-only", pin);
+      sourceGit("update-ref", "refs/remotes/origin/custom", pin);
+    };
+    const receipt = path.join(root, "bridge-source-v1.json");
+    const read = async () => JSON.parse(await fs.readFile(receipt, "utf8"));
+    const before = await history();
+    updateHead(next);
+    await flag("offline");
+    assert.equal((await read()).revision, first);
+    assert.equal(await install(next), src);
+    assert.equal((await read()).revision, next);
+    assert.doesNotMatch(
+      (await history()).slice(before.length),
+      /git\.exe (merge|fetch)\n|pnpm\.exe/,
+    );
+    const engine = release(next, { "openclaw.mjs": "changed" });
+    updateHead(engine);
+    await assert.rejects(install(engine), /outside the desktop/);
+    assert.equal((await read()).revision, next);
+  },
+);
 
 fixtureTest(
   "real shallow Git upgrade resumes after the fast-forward and preserves the existing build",
@@ -356,7 +425,58 @@ fixtureTest(
       ac.abort();
     }
     await assert.rejects(pending, { name: "AbortError" });
+    await assert.rejects(
+      fs.stat(await fs.readFile(path.join(root, "last-temp"), "utf8")),
+      { code: "ENOENT" },
+    );
     await flag("hang", "");
     await prepare(config);
+  },
+);
+
+fixtureTest(
+  "setup cleans only its own temporary data on failure and successful retry",
+  async (t) => {
+    const { config, root, flag } = await fixture(t);
+    const other = path.join(root, ".setup-unrelated");
+    await fs.mkdir(other);
+    await fs.writeFile(path.join(other, "keep"), "user data");
+    await flag("disk-full");
+    await assert.rejects(prepare(config), /out of space/);
+    const temp = () => fs.readFile(path.join(root, "last-temp"), "utf8");
+    const failed = await temp();
+    await assert.rejects(fs.stat(failed), { code: "ENOENT" });
+    await flag("disk-full", "");
+    await prepare(config);
+    const succeeded = await temp();
+    assert.notEqual(succeeded, failed);
+    await assert.rejects(fs.stat(succeeded), { code: "ENOENT" });
+    assert.equal(
+      await fs.readFile(path.join(other, "keep"), "utf8"),
+      "user data",
+    );
+  },
+);
+fixtureTest(
+  "an update already present locally can fast-forward while offline",
+  async (t) => {
+    const { root, src, next, install, history, sourceGit, flag } =
+      await localRelease(t);
+    sourceGit(
+      "fetch",
+      "--no-tags",
+      "--depth=64",
+      path.join(root, "test.git"),
+      next,
+    );
+    const before = await history();
+    await flag("offline");
+    assert.equal(await install(next), src);
+    assert.equal(sourceGit("rev-parse", "HEAD"), next);
+    assert.equal(sourceGit("rev-parse", "origin/custom"), next);
+    assert.doesNotMatch(
+      (await history()).slice(before.length),
+      /git.exe fetch/,
+    );
   },
 );

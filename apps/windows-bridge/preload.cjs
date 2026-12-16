@@ -10,6 +10,9 @@ contextBridge.exposeInMainWorld("bridge", {
   login: () => ipcRenderer.invoke("login"),
   folder: () => ipcRenderer.invoke("folder"),
   quit: () => ipcRenderer.invoke("quit"),
+  checkUpdate: () => ipcRenderer.invoke("desktop-update"),
+  objectives: (op, args = {}) => ipcRenderer.invoke("objectives", op, args),
+  onObjectives: (callback) => subscribe("objectives-event", callback),
   memory: (action, arg) => ipcRenderer.invoke("memory", action, arg),
   request: (action, key, value, id, refs, project) =>
     ipcRenderer.invoke("request", action, key, value, id, refs, project),

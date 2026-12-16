@@ -10,6 +10,8 @@
     <link rel="stylesheet" href="style.css" />
     <link rel="stylesheet" href="memories.css" />
     <link rel="stylesheet" href="journal.css" />
+    <link rel="stylesheet" href="time.css" />
+    <link rel="stylesheet" href="objectives.css" />
     <link rel="stylesheet" href="media.css" />
     <link rel="stylesheet" href="continuity.css" />
     <link rel="stylesheet" href="voice.css" />
@@ -17,7 +19,9 @@
     <script defer src="media-ui.js"></script>
     <script defer src="memories.js"></script>
     <script defer src="journal-ui.js"></script>
+    <script defer src="time-ui.js"></script>
     <script defer src="continuity-ui.js"></script>
+    <script defer src="objectives-ui.js"></script>
     <script defer src="voice-audio.js"></script>
     <script defer src="voice-captions.js"></script>
     <script defer src="voice-ui.js"></script>
@@ -30,6 +34,12 @@
       <button id="new" title="New objective (Ctrl+N)">
         <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>New
         objective
+      </button>
+      <button
+        id="missions"
+        title="Plan and run objectives with approved permissions"
+      >
+        Autopilot
       </button>
       <button id="mem-open" title="Browse local memories (Ctrl+M)">
         <svg viewBox="0 0 24 24">
@@ -242,6 +252,7 @@
       </div>
       <div id="voice-error" role="alert" hidden></div>
     </dialog>
+    <dialog id="missions-panel" aria-label="Autopilot"></dialog>
     <dialog id="config" aria-labelledby="config-title">
       <h2 id="config-title">OpenClaw Bridge</h2>
       <p id="engine-summary"></p>
@@ -257,6 +268,8 @@
       <button id="login" class="primary" hidden>Sign in with ChatGPT</button>
       <button id="folder">Open data folder</button>
       <button id="diagnostics">Memory diagnostics</button>
+      <button id="update" hidden>Check for updates</button>
+      <p id="update-status" role="status" hidden></p>
       <div class="actions">
         <button id="quit" type="button">Quit Bridge</button>
         <button id="cancel" class="primary" type="button">Done</button>

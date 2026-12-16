@@ -9,7 +9,7 @@ const scopes = ["operator.read", "operator.write"];
 const client = {
   id: "gateway-client",
   displayName: "OpenClaw Bridge",
-  version: "0.5.0",
+  version: "0.6.0",
   platform: "win32",
   mode: "ui",
 };
@@ -156,7 +156,7 @@ function createGateway({ userData, onStatus = () => {}, onEvent = () => {} }) {
         hello.reject(reason);
       }
       for (const entry of waiting.values()) {
-        clearTimeout(entry.timer);
+        entry.cleanup();
         entry.reject(reason);
       }
       waiting.clear();
@@ -164,20 +164,37 @@ function createGateway({ userData, onStatus = () => {}, onEvent = () => {} }) {
       onStatus("disconnected");
     }
 
-    function send(method, params) {
+    function send(method, params, { signal, timeoutMs = 30000 } = {}) {
+      signal?.throwIfAborted();
       const id = crypto.randomUUID();
       const data = JSON.stringify({ type: "req", method, params, id });
-      socket.send(data);
       return new Promise((resolve, reject) => {
-        const timer = setTimeout(() => {
+        function cleanup() {
           waiting.delete(id);
+          clearTimeout(timer);
+          signal?.removeEventListener("abort", abort);
+        }
+        function abort() {
+          cleanup();
+          reject(signal.reason);
+        }
+        const timer = setTimeout(() => {
+          cleanup();
           reject(
             new Error(
               "No reply from OpenClaw. Check the session before retrying.",
             ),
           );
-        }, 30000);
-        waiting.set(id, { resolve, reject, timer });
+        }, timeoutMs);
+        const expectFinal = method === "agent" && params.modelRun === true;
+        waiting.set(id, { resolve, reject, cleanup, expectFinal });
+        signal?.addEventListener("abort", abort, { once: true });
+        try {
+          socket.send(data);
+        } catch (error) {
+          cleanup();
+          reject(error);
+        }
       });
     }
 
@@ -248,8 +265,14 @@ function createGateway({ userData, onStatus = () => {}, onEvent = () => {} }) {
       if (!entry) {
         return;
       }
-      waiting.delete(frame.id);
-      clearTimeout(entry.timer);
+      if (
+        entry.expectFinal &&
+        frame.ok === true &&
+        frame.payload?.status === "accepted"
+      ) {
+        return;
+      }
+      entry.cleanup();
       if (frame.ok === true) {
         entry.resolve(frame.payload);
       } else {
@@ -281,14 +304,14 @@ function createGateway({ userData, onStatus = () => {}, onEvent = () => {} }) {
     return hello.promise;
   }
 
-  async function request(method, params = {}) {
+  async function request(method, params = {}, options = {}) {
     if (!current?.ready) {
       throw new Error("Connect to OpenClaw first.");
     }
     if (method === "connect") {
       throw new Error("Use connect to start a new session.");
     }
-    return current.send(method, params);
+    return current.send(method, params, options);
   }
 
   return { connect, close, request };

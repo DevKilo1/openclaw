@@ -50,9 +50,17 @@
     picker.setAttribute("aria-label", "Conversation project");
     const close = button("×", () => modal.close(), "square", "close");
     close.setAttribute("aria-label", "Close conversations");
+    const timeline = button(
+      "Timeline",
+      () => window.timeUI.open(picker.value),
+      "outline",
+      "timeline",
+    );
+    timeline.hidden = true;
     top.append(
       node("h2", "", "Conversations"),
       node("span", "local", "On this PC"),
+      timeline,
       picker,
       close,
     );
@@ -145,6 +153,7 @@
         ...projects.map((p) => new Option(p.project, p.project)),
       );
       picker.hidden = !projects.length;
+      timeline.hidden = !projects.length;
       body.classList.toggle("no-projects", !projects.length);
       sidebar.hidden = !projects.length;
       if (!projects.length) {

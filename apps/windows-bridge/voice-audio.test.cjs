@@ -14,8 +14,9 @@ async function nativeTest() {
   await app.whenReady();
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), "bridge-mic-"));
   const w = new BrowserWindow({
-    show: true,
+    show: false,
     webPreferences: {
+      backgroundThrottling: false,
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,

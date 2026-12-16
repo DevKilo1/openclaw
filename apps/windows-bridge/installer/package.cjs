@@ -8,39 +8,7 @@ const asar = require("@electron/asar");
 const app = path.resolve(__dirname, "..");
 const runGit = (...args) =>
   execFileSync("git", args, { cwd: app, encoding: "utf8" }).trim();
-const files = [
-  "bridge.svg",
-  "bridge.png",
-  "package.json",
-  "index.html",
-  "style.css",
-  "main.cjs",
-  "renderer.js",
-  "preload.cjs",
-  "engine.cjs",
-  "gateway.cjs",
-  "prepare.cjs",
-  "requests.cjs",
-  "memory.cjs",
-  "vision.cjs",
-  "ocr.cjs",
-  "capture.cjs",
-  "memories.js",
-  "memories.css",
-  "continuity-ui.js",
-  "continuity.css",
-  "journal-ui.js",
-  "journal.css",
-  "media-ui.js",
-  "media.css",
-  "voice-relay.cjs",
-  "voice-permission.cjs",
-  "voice-ui.js",
-  "voice.css",
-  "voice-audio.js",
-  "voice-captions.js",
-  "voice-worklet.js",
-];
+const { checkManifest } = require("./manifest.cjs");
 async function pack(folder, electron, ico) {
   if (!folder || !electron || !ico) {
     throw new Error(
@@ -52,9 +20,40 @@ async function pack(folder, electron, ico) {
   const commit = runGit("rev-parse", "HEAD");
   if (
     !/^[0-9a-f]{40}$/.test(commit) ||
-    runGit("status", "--porcelain", "--", ".")
+    runGit("branch", "--show-current") !== "custom" ||
+    runGit("status", "--porcelain", "--untracked-files=normal")
   ) {
     throw new Error("Commit the app before packaging a pinned release.");
+  }
+  const release = checkManifest();
+  const files = Object.keys(release.files);
+  const memory = Object.keys(release.memory);
+  const published = runGit(
+    "ls-remote",
+    "--refs",
+    "--exit-code",
+    "https://github.com/DevKilo1/openclaw.git",
+    "refs/heads/custom",
+  );
+  if (published !== commit + "\trefs/heads/custom") {
+    throw new Error(
+      "Publish and verify the exact custom revision before packaging.",
+    );
+  }
+  for (const name of new Set([
+    ...files,
+    ...memory,
+    "desktop-release.json",
+    "README.md",
+  ])) {
+    const blob = execFileSync(
+      "git",
+      ["cat-file", "blob", commit + ":apps/windows-bridge/" + name],
+      { cwd: app },
+    );
+    if (!blob.equals(fs.readFileSync(path.join(app, name)))) {
+      throw new Error("Release input differs from Git: " + name);
+    }
   }
   for (const name of [
     "runtime/node.exe",
@@ -71,19 +70,16 @@ async function pack(folder, electron, ico) {
   }
   fs.mkdirSync(path.join(output, "resources"), { recursive: true });
   fs.mkdirSync(resource("memory"), { recursive: true });
-  for (const file of [
-    "memory-worker.cjs",
-    "journal.cjs",
-    "continuity.cjs",
-    "judgment.cjs",
-    "health.cjs",
-    "media.cjs",
-    "memory-store.cjs",
-    "requests.cjs",
-    "vision.cjs",
-    "recall.cjs",
-  ]) {
-    fs.copyFileSync(path.join(app, file), path.join(resource("memory"), file));
+  for (const file of memory) {
+    const input = path.join(app, file);
+    const target = path.join(resource("memory"), file);
+    fs.copyFileSync(input, target);
+    if (!fs.readFileSync(input).equals(fs.readFileSync(target))) {
+      throw new Error("Failed to verify worker file " + file);
+    }
+  }
+  if (fs.readdirSync(resource("memory")).length !== memory.length) {
+    throw new Error("Unexpected worker files in the payload.");
   }
   const archive = resource("app.asar");
   const entries = files.map((n) => path.join(app, n));
@@ -118,7 +114,9 @@ async function pack(folder, electron, ico) {
     icon.icons.map((i) => i.data),
   );
   const version = res.Resource.VersionInfo.fromEntries(resources.entries)[0];
-  const number = require("../package.json").version;
+  const number = release.version;
+  version.setFileVersion(number, 1033);
+  version.setProductVersion(number, 1033);
   version.setStringValues(
     { lang: 1033, codepage: 1200 },
     {
@@ -127,6 +125,7 @@ async function pack(folder, electron, ico) {
       InternalName: "Bridge",
       OriginalFilename: "Bridge.exe",
       CompanyName: "Bridge",
+      FileVersion: number,
       ProductVersion: number,
     },
   );
@@ -142,6 +141,7 @@ async function pack(folder, electron, ico) {
   ) {
     throw new Error("Incorrect version resource.");
   }
+  checkManifest();
   fs.writeFileSync(path.join(output, "Bridge.exe"), data);
   console.log("Verified Bridge", number, commit, files.length, "app files");
 }

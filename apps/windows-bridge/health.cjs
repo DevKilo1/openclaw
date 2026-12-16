@@ -14,6 +14,8 @@ const actions = new Set([
   "suggest",
   "record",
   "journalSearch",
+  "temporal",
+  "jobStorage",
   "objectives",
   "insights",
   "revise",
@@ -292,7 +294,7 @@ function health(db, file) {
         }
         group.maxMs = Math.max(group.maxMs, details.maxMs);
         grouped.set(op, group);
-        if (op === "journalSearch" || op === "browse") {
+        if (op === "journalSearch" || op === "temporal" || op === "browse") {
           const rate = searchRates.get(op) ?? [
             { n: 0, miss: 0 },
             { n: 0, miss: 0 },

@@ -398,6 +398,6 @@ function createVoiceRelay({ getGateway, emit }) {
     }
     throw new Error("Unknown voice request.");
   }
-  return { request, event, close };
+  return { request, event, close, busy: () => Boolean(active) };
 }
 module.exports = { createVoiceRelay, VOICES, MODEL };

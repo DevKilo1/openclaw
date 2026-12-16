@@ -133,7 +133,43 @@ function store(file) {
   }
   const evidence = require("./media.cjs").media(db, index);
   const conversations = require("./journal.cjs").journal(db);
+  const continuity = require("./continuity.cjs").continuity(db, conversations);
   const diagnostics = require("./health.cjs").health(db, file);
+  db.exec(`CREATE TABLE IF NOT EXISTS objective_jobs(
+    id TEXT PRIMARY KEY, state TEXT NOT NULL CHECK(json_valid(state))
+  ) STRICT`);
+  const saveJob = db.prepare(
+    "INSERT INTO objective_jobs(id,state) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET state=excluded.state",
+  );
+  function jobStorage(op, value) {
+    switch (op) {
+      case "list":
+        return db
+          .prepare("SELECT state FROM objective_jobs ORDER BY rowid")
+          .all()
+          .map(({ state }) => JSON.parse(state));
+      case "save": {
+        const id = text(value?.id, 128, true);
+        if (id !== value.id || Array.isArray(value)) {
+          throw new Error("Invalid objective.");
+        }
+        const state = JSON.stringify(value);
+        if (Buffer.byteLength(state) > 1024 ** 2) {
+          throw new Error("The objective is too large to save.");
+        }
+        saveJob.run(id, state);
+        return true;
+      }
+      case "remove":
+        return (
+          db
+            .prepare("DELETE FROM objective_jobs WHERE id=?")
+            .run(text(value, 128, true)).changes === 1
+        );
+      default:
+        throw new Error("Unknown objective storage action.");
+    }
+  }
   function index(id) {
     const n = db.prepare("SELECT rowid,* FROM notes WHERE id=?").get(id);
     const extra = db
@@ -493,7 +529,9 @@ function store(file) {
   }
   return {
     ...conversations,
-    ...require("./continuity.cjs").continuity(db, conversations),
+    jobStorage,
+    ...continuity,
+    ...require("./temporal.cjs").temporalRecall(db, continuity),
     ...diagnostics,
     ...evidence,
     browse,

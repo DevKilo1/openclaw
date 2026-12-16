@@ -884,6 +884,11 @@ function updateHost(value) {
             : "Sign in",
   );
   el("engine-summary").textContent = host.detail;
+  el("update").hidden = !host.updates;
+  el("update").disabled = !online || updating;
+  if (host.version) {
+    el("config-title").textContent = "OpenClaw Bridge " + host.version;
+  }
   el("login").hidden = connected() || starting();
   if (online && !wasOnline) {
     epoch++;
@@ -919,6 +924,25 @@ function setupOrLogin() {
 el("setup").addEventListener("click", setupOrLogin);
 el("login").addEventListener("click", setupOrLogin);
 el("quit").addEventListener("click", () => api.quit());
+let updating = false;
+el("update").addEventListener("click", async () => {
+  if (updating) {
+    return;
+  }
+  updating = true;
+  el("update").disabled = true;
+  const status = el("update-status");
+  status.hidden = false;
+  status.textContent = "Checking the Bridge release on GitHub…";
+  try {
+    status.textContent = await api.checkUpdate();
+  } catch (error) {
+    status.textContent = failure(error);
+  } finally {
+    updating = false;
+    el("update").disabled = !online;
+  }
+});
 el("folder").addEventListener("click", async () => {
   if (!(await api.folder())) {
     el("issue").textContent = "The data folder is not available yet.";

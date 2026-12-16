@@ -12,12 +12,23 @@ const {
   shell,
 } = require("electron");
 const fs = require("node:fs");
+const { spawn } = require("node:child_process");
+const { once } = require("node:events");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { createGateway } = require("./gateway.cjs");
 const { buildRequest, allowedSession } = require("./requests.cjs");
-const { startEngine, accountLogin, checkAccount } = require("./engine.cjs");
+const {
+  startEngine,
+  accountLogin,
+  checkAccount,
+  objectiveAccount,
+} = require("./engine.cjs");
 const { prepare } = require("./prepare.cjs");
+const { chooseStorage } = require("./storage.cjs");
+const { createObjectives } = require("./objectives.cjs");
+const { checkUpdate } = require("./desktop-update.cjs");
+const { version } = require("./package.json");
 
 const { memoryService } = require("./memory.cjs");
 const { captureWindow, allowWindowCapture } = require("./capture.cjs");
@@ -27,9 +38,26 @@ let gatewayPolicy;
 const entry = path.join(__dirname, "index.html");
 const localUrl = pathToFileURL(entry).href;
 const packaged = app.isPackaged;
-const root = packaged
-  ? path.join(process.env.LOCALAPPDATA, "Bridge-harness")
-  : path.join(app.getPath("userData"), "development");
+let root, memories, objectives;
+let checking = false,
+  installing = false,
+  pending = 0;
+const runs = new Map();
+function dataFolder() {
+  if (!packaged) {
+    return path.join(app.getPath("userData"), "development");
+  }
+  const install = path.join(process.env.LOCALAPPDATA, "Bridge-settings");
+  fs.mkdirSync(install, { recursive: true, mode: 0o700 });
+  if (!fs.lstatSync(install).isDirectory()) {
+    throw new Error("Bridge settings must be a regular directory.");
+  }
+  return chooseStorage({
+    install,
+    defaultRoot: path.join(process.env.LOCALAPPDATA, "Bridge-harness"),
+    dialog,
+  });
+}
 const runtime = packaged
   ? path.join(path.dirname(process.execPath), "runtime")
   : path.dirname(
@@ -59,69 +87,72 @@ function endVoice() {
   send("voice-event", { type: "shutdown" });
   void voice.close();
 }
-let activity = { stage: 0, detail: "Checking the installed version" };
+let activity = {
+  stage: 0,
+  detail: "Checking the installed version",
+  version,
+  updates: packaged,
+};
 let generation = 0;
 const lifecycle = new AbortController();
-const memories = memoryService({
-  root,
-  nativeImage,
-  files: packaged ? path.join(process.resourcesPath, "memory") : __dirname,
-  capture: () => captureWindow(win),
-  confirmDelete: async (title) =>
-    (
-      await dialog.showMessageBox(win, {
-        type: "warning",
-        message: "Forget this memory?",
-        detail:
-          "This removes “" +
-          title +
-          "” and its links from local memory. Sent messages and exported files remain.",
-        buttons: ["Cancel", "Forget memory"],
-        defaultId: 0,
-        cancelId: 0,
-      })
-    ).response === 1,
-  exportHealth: async (snapshot) => {
-    const chosen = await dialog.showSaveDialog(win, {
-      title: "Export memory diagnostics",
-      defaultPath: "Bridge-health-" + Date.now() + ".json",
-      filters: [{ name: "JSON", extensions: ["json"] }],
-    });
-    if (chosen.canceled || !chosen.filePath) {
-      return false;
-    }
-    await fs.promises
-      .writeFile(
-        chosen.filePath,
-        JSON.stringify(
-          { version: require("./package.json").version, ...snapshot },
-          null,
-          2,
-        ),
-        { flag: "wx" },
-      )
-      .catch(() => {
-        throw new Error("Choose a new writable filename.");
+function createMemories() {
+  return memoryService({
+    root,
+    nativeImage,
+    files: packaged ? path.join(process.resourcesPath, "memory") : __dirname,
+    capture: () => captureWindow(win),
+    confirmDelete: async (title) =>
+      (
+        await dialog.showMessageBox(win, {
+          type: "warning",
+          message: "Forget this memory?",
+          detail:
+            "This removes “" +
+            title +
+            "” and its links from local memory. Sent messages and exported files remain.",
+          buttons: ["Cancel", "Forget memory"],
+          defaultId: 0,
+          cancelId: 0,
+        })
+      ).response === 1,
+    exportHealth: async (snapshot) => {
+      const chosen = await dialog.showSaveDialog(win, {
+        title: "Export memory diagnostics",
+        defaultPath: "Bridge-health-" + Date.now() + ".json",
+        filters: [{ name: "JSON", extensions: ["json"] }],
       });
-    return true;
-  },
-  exportImage: async (bytes, ext) => {
-    const chosen = await dialog.showSaveDialog(win, {
-      title: "Save original screenshot",
-      defaultPath: "Bridge-" + Date.now() + "." + ext,
-      filters: [{ name: "Screenshot", extensions: [ext] }],
-    });
-    if (chosen.canceled || !chosen.filePath) {
-      return false;
-    }
-    await fs.promises
-      .writeFile(chosen.filePath, bytes, { flag: "wx" })
-      .catch(() => {
-        throw new Error("Choose a new, writable filename.");
+      if (chosen.canceled || !chosen.filePath) {
+        return false;
+      }
+      await fs.promises
+        .writeFile(
+          chosen.filePath,
+          JSON.stringify({ version, ...snapshot }, null, 2),
+          { flag: "wx" },
+        )
+        .catch(() => {
+          throw new Error("Choose a new writable filename.");
+        });
+      return true;
+    },
+    exportImage: async (bytes, ext) => {
+      const chosen = await dialog.showSaveDialog(win, {
+        title: "Save original screenshot",
+        defaultPath: "Bridge-" + Date.now() + "." + ext,
+        filters: [{ name: "Screenshot", extensions: [ext] }],
       });
-    return true;
-  },
-});
+      if (chosen.canceled || !chosen.filePath) {
+        return false;
+      }
+      await fs.promises
+        .writeFile(chosen.filePath, bytes, { flag: "wx" })
+        .catch(() => {
+          throw new Error("Choose a new, writable filename.");
+        });
+      return true;
+    },
+  });
+}
 app.setName("OpenClaw Bridge");
 app.setAppUserModelId("OpenClaw.Bridge.Desktop");
 
@@ -131,7 +162,7 @@ function send(type, ...values) {
   }
 }
 function report(stage, detail, extra = {}) {
-  activity = { stage, detail, ...extra };
+  activity = { stage, detail, version, updates: packaged, ...extra };
   send("progress", activity);
 }
 function closeConnection() {
@@ -139,6 +170,9 @@ function closeConnection() {
   generation++;
   gateway?.close();
   gateway = undefined;
+  if (!quitting) {
+    objectives?.wake();
+  }
 }
 function recover() {
   if (quitting || booting || retry) {
@@ -177,6 +211,16 @@ async function connect() {
       }
       if (!allowedSession(payload?.sessionKey)) {
         return;
+      }
+      if (name === "chat") {
+        if (payload.state === "delta" && payload.runId) {
+          runs.set(payload.sessionKey, payload.runId);
+        } else if (
+          ["final", "error", "aborted"].includes(payload.state) &&
+          (!payload.runId || runs.get(payload.sessionKey) === payload.runId)
+        ) {
+          runs.delete(payload.sessionKey);
+        }
       }
       if (
         name === "agent" &&
@@ -262,6 +306,7 @@ async function open(login) {
       : authNotice || "Sign in to start your first objective.",
     { ...status, authNotice },
   );
+  objectives.wake();
 }
 function boot(login = false) {
   if (booting || quitting) {
@@ -291,8 +336,100 @@ function handle(name, action) {
     ) {
       throw new Error("Unknown window.");
     }
-    return action(...args);
+    if (quitting || installing) {
+      throw new Error("Bridge is closing.");
+    }
+    if (name === "desktop-update") {
+      return action(...args);
+    }
+    pending++;
+    try {
+      return await action(...args);
+    } finally {
+      pending--;
+    }
   });
+}
+function requireIdle() {
+  if (
+    quitting ||
+    installing ||
+    pending ||
+    booting ||
+    retry ||
+    !gateway ||
+    activity.stage !== 5 ||
+    activity.error ||
+    runs.size ||
+    voice.busy() ||
+    objectives.busy()
+  ) {
+    throw new Error(
+      "Finish setup, end voice and pause or finish active work before updating.",
+    );
+  }
+}
+async function updateDesktop() {
+  if (!packaged || checking) {
+    throw new Error("Bridge update checks are unavailable right now.");
+  }
+  requireIdle();
+  checking = true;
+  try {
+    const release = await checkUpdate();
+    if (!release.available) {
+      return "Bridge " + version + " is up to date.";
+    }
+    requireIdle();
+    const answer = await dialog.showMessageBox(win, {
+      type: "question",
+      title: "Update Bridge",
+      message: "Install Bridge " + release.version + " and restart?",
+      detail:
+        "Bridge will quit and verify this desktop update from DevKilo1/openclaw on GitHub. Your workspace, profile and memories stay in place. Save unsent drafts first.\n\nCommit " +
+        release.commit,
+      buttons: ["Not now", "Install and restart"],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+    });
+    if (answer.response !== 1) {
+      return "Bridge " + release.version + " is available. No changes made.";
+    }
+    requireIdle();
+    installing = true;
+    const script = path.join(
+      process.resourcesPath,
+      "memory",
+      "desktop-update.cjs",
+    );
+    if (
+      !fs
+        .readFileSync(script)
+        .equals(fs.readFileSync(path.join(__dirname, "desktop-update.cjs")))
+    ) {
+      throw new Error(
+        "Bridge could not verify the updater. Use the full installer.",
+      );
+    }
+    const child = spawn(
+      path.join(runtime, "node.exe"),
+      [script, release.commit, String(process.pid)],
+      {
+        cwd: path.dirname(process.execPath),
+        detached: true,
+        windowsHide: true,
+        stdio: "ignore",
+      },
+    );
+    await once(child, "spawn");
+    child.unref();
+    await quit();
+    return "Restarting Bridge…";
+  } finally {
+    checking = false;
+    installing = false;
+  }
 }
 function show() {
   if (win?.isMinimized()) {
@@ -305,7 +442,7 @@ async function quit() {
   if (quitting) {
     return;
   }
-  if (activity.stage < 5 && !activity.error) {
+  if (!installing && activity.stage < 5 && !activity.error) {
     const r = await dialog.showMessageBox(win, {
       type: "question",
       message: "Stop setup and quit Bridge?",
@@ -321,9 +458,13 @@ async function quit() {
   quitting = true;
   clearTimeout(retry);
   lifecycle.abort();
+  await objectives?.close().catch(() => {});
   closeConnection();
+  if (booting && !activity.authorizing) {
+    await booting;
+  }
   await engine?.stop();
-  await memories.close().catch(() => {});
+  await memories?.close().catch(() => {});
   tray?.destroy();
   app.quit();
 }
@@ -338,6 +479,44 @@ if (!app.requestSingleInstanceLock()) {
     }
   });
   app.whenReady().then(() => {
+    try {
+      root = dataFolder();
+    } catch (error) {
+      dialog.showErrorBox("Cannot open Bridge data", error.message);
+    }
+    if (!root) {
+      quitting = true;
+      app.quit();
+      return;
+    }
+    memories = createMemories();
+    objectives = createObjectives({
+      root,
+      runtime,
+      install: path.dirname(process.execPath),
+      profile: app.getPath("userData"),
+      getSrc: () => src,
+      verifyAccount: (connection, signal) =>
+        objectiveAccount(connection, root, signal),
+      getGateway: () =>
+        !quitting &&
+        !installing &&
+        activity.stage === 5 &&
+        !activity.error &&
+        activity.account
+          ? gateway
+          : null,
+      memories,
+      pick: async () => {
+        const result = await dialog.showOpenDialog(win, {
+          title: "Choose a trusted working folder",
+          buttonLabel: "Choose folder",
+          properties: ["openDirectory"],
+        });
+        return result.canceled ? null : (result.filePaths[0] ?? null);
+      },
+      emit: () => send("objectives-event"),
+    });
     session.defaultSession.setPermissionRequestHandler(
       (web, perm, cb, details) => {
         if (mic.request(web, perm, details)) {
@@ -431,6 +610,8 @@ if (!app.requestSingleInstanceLock()) {
       return voice.request(op, args);
     });
     handle("memory", (action, arg) => memories.dispatch(action, arg));
+    handle("objectives", (op, args) => objectives.dispatch(op, args));
+    handle("desktop-update", updateDesktop);
     handle("snapshot", () => activity);
     handle("retry", () => {
       if (activity.error) {
@@ -487,7 +668,33 @@ if (!app.requestSingleInstanceLock()) {
           "Connection changed. Review the conversation before retrying.",
         );
       }
-      return active.request(method, request);
+      const key = params.sessionKey;
+      if (method === "chat.send") {
+        runs.set(key, params.idempotencyKey);
+      }
+      try {
+        const reply = await active.request(method, request);
+        if (method === "chat.send" && runs.get(key) === params.idempotencyKey) {
+          if (["error", "timeout"].includes(reply?.status)) {
+            runs.delete(key);
+          } else if (reply?.runId) {
+            runs.set(key, reply.runId);
+          }
+        }
+        if (method === "chat.history" && active === gateway) {
+          if (reply?.inFlightRun?.runId) {
+            runs.set(key, reply.inFlightRun.runId);
+          } else {
+            runs.delete(key);
+          }
+        }
+        return reply;
+      } catch (error) {
+        if (method === "chat.send" && runs.get(key) === params.idempotencyKey) {
+          runs.delete(key);
+        }
+        throw error;
+      }
     });
     win.once("ready-to-show", show);
     win.loadFile(entry).then(() => boot());

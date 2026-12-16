@@ -14,14 +14,17 @@ const lookupQuestion =
 
 function fileFor(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "Bridge memory & recall-"));
-  t.after(() =>
-    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }),
-  );
-  return path.join(dir, "test.sqlite");
+  const file = path.join(dir, "test.sqlite");
+  let db;
+  t.after(() => {
+    db?.close();
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  });
+  return { file, openFile: () => (db ??= store(file)) };
 }
 
-function open(t, file = ":memory:") {
-  const db = store(file);
+function open(t) {
+  const db = store(":memory:");
   t.after(() => db.close());
   return db;
 }
@@ -49,7 +52,7 @@ function mediaCount(file) {
 }
 
 test("an image and its context, paired frames and explained link survive reopening", (t) => {
-  const file = fileFor(t);
+  const { file, openFile } = fileFor(t);
   const session = "agent:main:bridge-" + randomUUID();
   const data = {
     title: "HUD sketch",
@@ -78,7 +81,7 @@ test("an image and its context, paired frames and explained link survive reopeni
   } finally {
     db.close();
   }
-  const reopened = open(t, file);
+  const reopened = openFile();
   const item = reopened.get(id);
   assert.equal(item.kind, "Image");
   assert.equal(item.frames, 2);
@@ -212,8 +215,8 @@ test("a stale update cannot overwrite newer edits or replace original evidence",
 });
 
 test("deduplicated media survives until its final reference is deleted", (t) => {
-  const file = fileFor(t);
-  const db = open(t, file);
+  const { file, openFile } = fileFor(t);
+  const db = openFile();
   const shared = image("shared");
   const a = db.save({ ...note("First"), images: [shared, image("private")] });
   const b = db.save({ ...note("Second"), images: [shared] });
@@ -229,8 +232,8 @@ test("deduplicated media survives until its final reference is deleted", (t) => 
 });
 
 test("reject invalid metadata, frame positions and malformed writes without partial results", (t) => {
-  const file = fileFor(t);
-  const db = open(t, file);
+  const { file, openFile } = fileFor(t);
+  const db = openFile();
   const noteOnly = db.save(note("Milestone"));
   assert.equal(noteOnly.kind, "Note");
   assert.equal(noteOnly.frames, 0);
@@ -316,8 +319,40 @@ test("a large project recalls an old HUD from a paraphrase and indexes image kin
   assert.equal(db.browse({ query: "legibility", project }).rows.length, 0);
 });
 
+test("adding the job queue to an existing v1 timeline preserves records, consent and search", (t) => {
+  const { file, openFile } = fileFor(t);
+  const scope = { sessionKey: "agent:main:bridge-" + randomUUID(), project };
+  const first = store(file);
+  let existing;
+  try {
+    existing = first.save(note("Launch drawing"));
+    first.configure({ ...scope, enabled: true, share: false });
+    first.journalWrite({
+      ...scope,
+      role: "user",
+      turnId: randomUUID(),
+      text: "I prefer the small pulsing indicator.",
+    });
+  } finally {
+    first.close();
+  }
+  const legacy = new DatabaseSync(file);
+  try {
+    legacy.exec("DROP TABLE objective_jobs");
+  } finally {
+    legacy.close();
+  }
+  const db = openFile();
+  assert.deepEqual(db.jobStorage("list"), []);
+  db.jobStorage("save", { id: randomUUID(), phase: "queued" });
+  assert.deepEqual(db.get(existing.id), existing);
+  assert.equal(db.continuitySettings(scope).share, false);
+  assert.equal(db.temporal({ ...scope, query: "indicator" }).rows.length, 1);
+  assert.equal(db.healthCheck({ deep: true }).status, "ok");
+});
+
 test("reject a newer schema without replacing existing records", (t) => {
-  const file = fileFor(t);
+  const { file } = fileFor(t);
   const newer = new DatabaseSync(file);
   try {
     newer.exec(
@@ -389,7 +424,7 @@ test("objective recall requires a project, a recall request and two matching det
 });
 
 test("before a named milestone uses saved dates, a linked visual and project-local evidence after restart", (t) => {
-  const file = fileFor(t);
+  const { file, openFile } = fileFor(t);
   const db = store(file);
   const query =
     "Can you recall the HUD before this notification system that had a tiny flashing dot in a corner?";
@@ -419,7 +454,7 @@ test("before a named milestone uses saved dates, a linked visual and project-loc
   } finally {
     db.close();
   }
-  const reopened = open(t, file);
+  const reopened = openFile();
   const rows = reopened.browse({ query }).rows;
   assert.deepEqual(
     rows.map((r) => r.createdAt),

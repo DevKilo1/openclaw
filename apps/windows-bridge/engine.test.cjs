@@ -15,6 +15,7 @@ const {
   startEngine,
 } = require("./engine.cjs");
 const { createGateway } = require("./gateway.cjs");
+const { runModel } = require("./model-run.cjs");
 const { MODEL, VOICES } = require("./voice-relay.cjs");
 
 function temporary(t) {
@@ -200,6 +201,25 @@ test(
           .subscribed,
       );
       await checkSignedOutVoice(gateway, hello, key);
+      assert.ok(hello.features.methods.includes("agent"));
+      let failedCode;
+      await assert.rejects(
+        runModel({
+          gateway: {
+            async request(...args) {
+              try {
+                return await gateway.request(...args);
+              } catch (e) {
+                failedCode = e.message;
+                throw e;
+              }
+            },
+          },
+          prompt: "Reply OK.",
+        }),
+        /Objective inference failed/,
+      );
+      assert.match(failedCode, /\(UNAVAILABLE\)/);
       assert.equal(
         (await gateway.request("chat.history", { sessionKey: key, limit: 50 }))
           .messages.length,
@@ -218,3 +238,32 @@ test(
     assert.equal(engine.isAlive(), false);
   },
 );
+
+test("Autopilot refuses paid credentials, model fallbacks and custom model endpoints", async (t) => {
+  const { objectiveAccount } = require("./engine.cjs");
+  const root = temporary(t);
+  const { config } = profile(root);
+  const gateway = { request: async () => model("ok") };
+  assert.equal(await objectiveAccount(gateway, root), true);
+  const mixed = model("ok");
+  mixed.providers[0].profiles.push({ type: "api_key", status: "ok" });
+  assert.equal(
+    await objectiveAccount({ request: async () => mixed }, root),
+    false,
+  );
+  const original = JSON.parse(fs.readFileSync(config, "utf8"));
+  for (const patch of [
+    {
+      agents: {
+        defaults: {
+          model: { primary: "openai/test", fallbacks: ["provider/test"] },
+        },
+      },
+    },
+    { agents: { list: [{ id: "main", model: "custom/test" }] } },
+    { models: { providers: { other: {} } } },
+  ]) {
+    fs.writeFileSync(config, JSON.stringify({ ...original, ...patch }));
+    assert.equal(await objectiveAccount(gateway, root), false);
+  }
+});

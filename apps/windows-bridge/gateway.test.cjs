@@ -223,3 +223,51 @@ test("an incompatible protocol or duplicate challenge never enables actions", as
   assert.equal(second.socket.sent.length, 1);
   assert.ok(!statuses.includes("connected"));
 });
+
+test("objective inference waits for its final response while chat RPCs settle on acceptance", async (t) => {
+  const { gateway, start } = fixture(t);
+  const { request, response, socket } = start();
+  socket.receive(reply(request, accepted));
+  await response;
+  const model = gateway.request("agent", { modelRun: true });
+  const chat = gateway.request("chat.send", {});
+  socket.receive(reply(socket.sent[1], { status: "accepted" }));
+  socket.receive(reply(socket.sent[2], { status: "accepted" }));
+  assert.deepEqual(await chat, { status: "accepted" });
+  socket.receive(
+    reply(socket.sent[1], {
+      status: "ok",
+      result: { payloads: [{ text: "complete" }] },
+    }),
+  );
+  assert.equal((await model).result.payloads[0].text, "complete");
+});
+
+test("aborting or timing out a pending model request discards late results without ending chat", async (t) => {
+  const { gateway, start } = fixture(t);
+  const { request, response, socket } = start();
+  socket.receive(reply(request, accepted));
+  await response;
+  const controller = new AbortController();
+  const model = gateway.request(
+    "agent",
+    { modelRun: true },
+    { signal: controller.signal },
+  );
+  socket.receive(reply(socket.sent[1], { status: "accepted" }));
+  controller.abort();
+  await assert.rejects(model, { name: "AbortError" });
+  const late = gateway.request("agent", { modelRun: true }, { timeoutMs: 8 });
+  socket.receive(reply(socket.sent[2], { status: "accepted" }));
+  await assert.rejects(late, /No reply/);
+  const next = gateway.request("agent", { modelRun: true });
+  socket.receive(reply(socket.sent[1], { status: "ok", result: "aborted" }));
+  socket.receive(reply(socket.sent[2], { status: "ok", result: "old" }));
+  socket.receive(reply(socket.sent[3], { status: "ok", result: "new" }));
+  assert.equal((await next).result, "new");
+  await assert.rejects(
+    gateway.request("agent", { modelRun: true }, { signal: controller.signal }),
+    { name: "AbortError" },
+  );
+  assert.equal(socket.sent.length, 4);
+});

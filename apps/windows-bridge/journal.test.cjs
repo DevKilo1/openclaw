@@ -29,11 +29,11 @@ function open(t, file = ":memory:") {
 
 test("journal resumes the exact objective and latest plan across restarts and out-of-order delivery", (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bridge-history-"));
+  const file = path.join(dir, "timeline.sqlite");
+  const { db, j } = open(t, file);
   t.after(() =>
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 2 }),
   );
-  const file = path.join(dir, "timeline.sqlite");
-  const { db, j } = open(t, file);
   const s = scope();
   const text = "  See the tiny pulsing indicator.\nTry the corner.  ";
   const input = turn(s, text, { at: 100, title: "New alerts" });
@@ -63,7 +63,8 @@ test("journal resumes the exact objective and latest plan across restarts and ou
   assert.equal(j.record({ ...input, at: 400 }).saved, false);
   assert.equal(db.prepare("PRAGMA user_version").get().user_version, 1);
   db.close();
-  const reopened = open(t, file).j;
+  db.open();
+  const reopened = journal(db);
   const saved = reopened.objectives(s)[0];
   assert.equal(saved.title, "New alerts");
   assert.equal(saved.updatedAt, 300);

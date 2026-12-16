@@ -36,9 +36,10 @@ function tmp(t) {
 }
 
 test("files survive restart, match transcripts in the correct project, and disappear on removal", (t) => {
+  let db;
+  t.after(() => db?.close());
   const file = path.join(tmp(t), "db.sqlite");
-  let db = store(file);
-  t.after(() => db.close());
+  db = store(file);
   const { id } = db.save({ data: { title: "Iteration", project: "Alpha" } });
   const other = db.save({ data: { title: "Candidate", project: "Beta" } }).id;
   const audio = db.mediaSave({ id, ...sample() });
@@ -167,6 +168,10 @@ if (process.type === "browser") {
         svc.dispatch(action, args),
       );
       ipcMain.handle("snapshot", () => ({ stage: 1, detail: "Testing" }));
+      ipcMain.handle("objectives", (_event, op) => {
+        assert.equal(op, "list");
+        return { jobs: [], ready: false };
+      });
       const win = new BrowserWindow({
         show: false,
         webPreferences: {
@@ -287,6 +292,7 @@ if (process.type === "browser") {
         win.destroy();
         ipcMain.removeHandler("memory");
         ipcMain.removeHandler("snapshot");
+        ipcMain.removeHandler("objectives");
       }
     },
   );

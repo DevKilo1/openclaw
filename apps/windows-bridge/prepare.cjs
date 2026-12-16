@@ -3,7 +3,8 @@
 const fs = require("node:fs/promises");
 const { randomUUID } = require("node:crypto");
 const path = require("node:path");
-const { spawn } = require("node:child_process");
+const childProcess = require("node:child_process");
+const { checkSpace } = require("./storage.cjs");
 
 const origin = "https://github.com/DevKilo1/openclaw.git";
 const upstream = "https://github.com/openclaw/openclaw.git";
@@ -48,7 +49,7 @@ async function directory(folder) {
   }
 }
 
-async function buildEnvironment(root, runtime) {
+async function buildEnvironment(root, runtime, temp) {
   const home = path.join(root, "tool-home");
   const local = path.join(home, "Local");
   const roaming = path.join(home, "Roaming");
@@ -62,8 +63,6 @@ async function buildEnvironment(root, runtime) {
     "WINDIR",
     "ComSpec",
     "PATHEXT",
-    "TEMP",
-    "TMP",
     "NUMBER_OF_PROCESSORS",
     "PROCESSOR_ARCHITECTURE",
     "PROCESSOR_IDENTIFIER",
@@ -89,6 +88,9 @@ async function buildEnvironment(root, runtime) {
   return {
     ...env,
     PATH: search.join(path.delimiter),
+    TEMP: temp,
+    TMP: temp,
+    TMPDIR: temp,
     HOME: home,
     USERPROFILE: home,
     APPDATA: roaming,
@@ -114,7 +116,7 @@ function stopTree(child, env) {
     return;
   }
   if (process.platform === "win32") {
-    const kill = spawn(
+    const kill = childProcess.spawn(
       path.join(env.SystemRoot, "System32", "taskkill.exe"),
       ["/PID", String(child.pid), "/T", "/F"],
       { windowsHide: true, stdio: "ignore", env },
@@ -137,7 +139,7 @@ function stopTree(child, env) {
 function run(file, args, { cwd, env, signal }, hint, onProgress) {
   signal?.throwIfAborted();
   return new Promise((resolve, reject) => {
-    const child = spawn(file, args, {
+    const child = childProcess.spawn(file, args, {
       cwd,
       env,
       shell: false,
@@ -201,7 +203,7 @@ async function upgradeDesktop({
   const ref = "refs/remotes/origin/custom";
   const head = await git(["rev-parse", "HEAD"]);
   const pending = state.upgradingTo === revision;
-  if (head !== previous && !(pending && head === revision)) {
+  if (head !== previous && head !== revision) {
     throw new Error(wrongRevision);
   }
   const tracked = await git(["rev-parse", ref]);
@@ -209,21 +211,27 @@ async function upgradeDesktop({
     throw new Error(wrongRevision);
   }
   report(0, "Checking the Bridge update at " + revision.slice(0, 9));
-  if (!pending) {
+  const ancestry = ["merge-base", "--is-ancestor", previous, revision];
+  try {
+    await git(ancestry, wrongRevision);
+  } catch (error) {
+    if (pending) {
+      throw error;
+    }
     await git(
       [
         "fetch",
         "--no-tags",
         "--no-recurse-submodules",
         "--no-write-fetch-head",
-        "--depth=8",
+        "--depth=64",
         "origin",
         revision,
       ],
       "Could not fetch the pinned Bridge update. Check the connection and retry.",
     );
+    await git(ancestry, wrongRevision);
   }
-  await git(["merge-base", "--is-ancestor", previous, revision], wrongRevision);
   await git(
     [
       "diff",
@@ -292,6 +300,7 @@ async function prepare({ root, runtime, revision, report = () => {}, signal }) {
     throw new Error("Bridge setup is already running.");
   }
   active.add(lock);
+  let temp;
   try {
     signal?.throwIfAborted();
     report(0, "Checking the OpenClaw source");
@@ -333,17 +342,21 @@ async function prepare({ root, runtime, revision, report = () => {}, signal }) {
     }
     const save = async (stage) => {
       signal?.throwIfAborted();
-      const temp = receipt + "." + randomUUID();
+      const draft = receipt + "." + randomUUID();
       state.stage = stage;
-      await fs.writeFile(temp, JSON.stringify(state), {
+      await fs.writeFile(draft, JSON.stringify(state), {
         flag: "wx",
         mode: 0o600,
       });
-      await fs.rename(temp, receipt);
+      await fs.rename(draft, receipt);
     };
+    if (process.platform === "win32" && state.stage !== "ready") {
+      checkSpace(root, state.stage);
+    }
+    temp = await fs.mkdtemp(path.join(root, ".setup-"));
     const opts = {
       cwd: src,
-      env: await buildEnvironment(root, runtime),
+      env: await buildEnvironment(root, runtime, temp),
       signal,
     };
     const gitExe = path.join(runtime, "git", "cmd", "git.exe");
@@ -508,6 +521,9 @@ async function prepare({ root, runtime, revision, report = () => {}, signal }) {
       "The build memory check failed. Check RAM and the bundled Node runtime.",
     );
     if (!["build", "ready"].includes(state.stage) || !(await installed())) {
+      if (process.platform === "win32" && state.stage !== "install") {
+        checkSpace(root, "install");
+      }
       await save("install");
       report(
         1,
@@ -539,6 +555,9 @@ async function prepare({ root, runtime, revision, report = () => {}, signal }) {
       if (!(await installed())) {
         throw new Error("The package installation is incomplete. Retry setup.");
       }
+    }
+    if (process.platform === "win32" && state.stage !== "build") {
+      checkSpace(root, "build");
     }
     await save("build");
     report(2, "Building OpenClaw, its plugins and the Control UI");
@@ -579,8 +598,29 @@ async function prepare({ root, runtime, revision, report = () => {}, signal }) {
     );
     await save("ready");
     return src;
+  } catch (error) {
+    if (error.code === "ENOSPC" || error.message?.includes("ENOSPC")) {
+      throw new Error(
+        "The setup drive ran out of space. Free space on the drive containing " +
+          root +
+          " and retry setup.",
+        { cause: error },
+      );
+    }
+    throw error;
   } finally {
-    active.delete(lock);
+    try {
+      if (temp) {
+        await fs.rm(temp, {
+          recursive: true,
+          force: true,
+          maxRetries: 4,
+          retryDelay: 150,
+        });
+      }
+    } finally {
+      active.delete(lock);
+    }
   }
 }
 

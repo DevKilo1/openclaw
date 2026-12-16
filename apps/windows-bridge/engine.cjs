@@ -297,6 +297,39 @@ function signedIn(status) {
     ) === true
   );
 }
+async function objectiveAccount(gateway, root, signal) {
+  const file = path.join(root, "profile", "openclaw.json");
+  const cfg = JSON.parse(await fs.promises.readFile(file, "utf8"));
+  const defaults = cfg.agents?.defaults?.model;
+  const selected =
+    cfg.agents?.list?.find((entry) => entry.id === "main")?.model ?? defaults;
+  const primary = typeof selected === "string" ? selected : selected?.primary;
+  if (
+    !primary?.startsWith("openai/") ||
+    selected?.fallbacks?.length ||
+    defaults?.fallbacks?.length ||
+    Object.keys(cfg.models?.providers ?? {}).length
+  ) {
+    return false;
+  }
+  const status = await gateway.request(
+    "models.authStatus",
+    {
+      agentId: "main",
+      refresh: false,
+      refreshUsage: false,
+    },
+    { signal, timeoutMs: 15000 },
+  );
+  return (
+    signedIn(status) &&
+    status.providers.every(
+      (provider) =>
+        provider.provider !== "openai" ||
+        provider.profiles.every((a) => a.type === "oauth"),
+    )
+  );
+}
 async function checkAccount(gateway) {
   for (const refresh of [false, true]) {
     const result = await gateway.request("models.authStatus", {
@@ -317,6 +350,7 @@ module.exports = {
   profile,
   environment,
   signedIn,
+  objectiveAccount,
   accountLogin,
   checkAccount,
 };

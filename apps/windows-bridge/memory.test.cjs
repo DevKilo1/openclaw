@@ -1,6 +1,7 @@
 "use strict";
 
 const { test, mock } = require("node:test");
+const { randomUUID } = require("node:crypto");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -98,6 +99,98 @@ test("the worker saves only explicit input, survives restart, and invalidates ol
   await next.dispatch("save", { data: { ...note, notes: "Updated" } });
   await assert.rejects(next.attach(prompt, [note]), /changed/);
   await assert.rejects(next.attach(prompt, [note, note, note]), /two memories/);
+});
+
+test("private jobs survive a worker restart in queue order without leaking into memory views", async (t) => {
+  const { start } = fixture(t);
+  const first = start();
+  const a = {
+    id: randomUUID(),
+    goal: "Draft veryprivateobjective",
+    phase: "queued",
+  };
+  const b = { ...a, id: randomUUID() };
+  const paused = {
+    ...a,
+    phase: "paused",
+    events: [{ at: 1234, phase: "paused" }],
+  };
+  assert.deepEqual(await first.jobStorage("list"), []);
+  await first.jobStorage("save", a);
+  await first.jobStorage("save", b);
+  await first.jobStorage("save", paused);
+  await assert.rejects(
+    first.jobStorage("save", { ...a, goal: "x".repeat(1024 ** 2) }),
+    /large/,
+  );
+  await first.close();
+  const { jobStorage, dispatch } = start();
+  assert.deepEqual(await jobStorage("list"), [paused, b]);
+  await assert.rejects(dispatch("jobStorage", "list"), /Unknown memory action/);
+  await assert.rejects(
+    dispatch("jobStorage", { op: "remove", id: a.id }),
+    /Unknown memory action/,
+  );
+  assert.deepEqual(await dispatch("journalProjects"), []);
+  assert.equal(
+    (await dispatch("browse", { query: "veryprivateobjective" })).total,
+    0,
+  );
+  assert.doesNotMatch(
+    JSON.stringify(await dispatch("metrics")),
+    /veryprivateobjective/,
+  );
+  assert.equal(await jobStorage("remove", b.id), true);
+  assert.equal(await jobStorage("remove", b.id), false);
+  assert.deepEqual(await jobStorage("list"), [paused]);
+});
+
+test("job recall and completion follow live project consent and journal only a short duration once", async (t) => {
+  const { jobStorage, dispatch } = fixture(t).start();
+  const scope = { project, sessionKey: "agent:main:bridge-" + randomUUID() };
+  const input = {
+    ...scope,
+    id: randomUUID(),
+    title: "Draft HUD",
+    goal: "How long did the HUD take?",
+    activeMs: 47 * 60000,
+    elapsedMs: 3 * 3600000,
+    root: "hiddenPath",
+    plan: "hiddenPlan",
+  };
+  assert.equal(await jobStorage("project", scope), null);
+  assert.equal(await jobStorage("complete", input), false);
+  await dispatch("configure", { ...scope, enabled: true, share: false });
+  assert.equal(await jobStorage("project", scope), project);
+  assert.equal(await jobStorage("complete", input), true);
+  assert.equal(await jobStorage("complete", input), false);
+  const entries = await dispatch("journalSearch", scope);
+  assert.equal(entries.length, 1);
+  assert.match(
+    entries[0].text,
+    /^Autopilot finished.*Draft HUD.*3h.*47m active/,
+  );
+  assert.doesNotMatch(JSON.stringify(entries), /hidden|How long/);
+  assert.equal(await jobStorage("context", input), "");
+  await dispatch("configure", { ...scope, enabled: true, share: true });
+  assert.match(
+    await jobStorage("context", input),
+    /Reported duration.*Draft HUD/,
+  );
+  const wrong = { ...input, project: "Other", id: randomUUID() };
+  assert.equal(await jobStorage("context", wrong), "");
+  assert.equal(await jobStorage("complete", wrong), false);
+  assert.equal(
+    await jobStorage("context", { ...input, goal: "Do not share history" }),
+    "",
+  );
+  await dispatch("configure", { ...scope, enabled: false });
+  assert.equal(await jobStorage("context", input), "");
+  assert.equal(
+    await jobStorage("complete", { ...input, id: randomUUID() }),
+    false,
+  );
+  assert.equal((await dispatch("journalSearch", scope)).length, 1);
 });
 
 test("malformed or oversized images fail before any native decode", async (t) => {
