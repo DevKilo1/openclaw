@@ -9,6 +9,15 @@ Bridge is the Windows desktop entry point for this fork of OpenClaw. Opening Bri
 3. Choose **Sign in with ChatGPT** and follow OpenClaw's instructions in the separate sign-in window. Complete the account authorization on the official sign-in page. Keep sign-in codes private. Bridge restarts its engine and checks for the saved account. **Try a sample** runs an offline demonstration without a model.
 4. Send an objective. A first test could be “Create hello.txt in your workspace with one sentence. Read it back and tell me what it says.” Messages and relevant tool results go to the configured provider and can consume your plan allowance. This profile does not set up paid API fallback.
 
+## Live voice · 0.5.0
+
+Choose **Voice** in the composer of an idle objective, pick a voice and select **Start voice**. Wait for **Listening**, then speak normally. Audio flows in both directions during the call. Speak over a reply to cut playback and redirect the conversation. The provider controls when to answer. Use headphones if speaker echo causes false interruptions. Unsent text and attachments stay in the composer.
+
+- Bridge requires OpenClaw’s ChatGPT sign-in and access to the selected subscription voice model. It uses the local OpenClaw gateway’s real-time audio session. If access is unavailable, it stops. There is no automatic switch to an API key or recorded voice messages.
+- **Mute** disables microphone input while keeping incoming audio active. **End call**, Escape, hiding or minimizing Bridge, screen lock and sleep stop the call. Starting another call requires another click. Ending the call does not cancel delegated work.
+- OpenAI receives live microphone audio and context from the current OpenClaw session. The voice model can consult the agent under the existing profile permissions. OpenClaw saves transcripts to chat history. Bridge keeps no call recordings. Captions may arrive late or contain mistakes. Check important requests in writing.
+- With **Continuity** enabled, Bridge also journals final captions locally in the selected project. **Speak up when it matters** can flag a conflict as partial or final captions arrive. The separate local reminder option can speak a short reason through an installed English system voice or play a chime. The saved quote appears on screen. This prompt cannot block voice requests. Draft checks still work when typing.
+
 ## Continuity · 0.4.0
 
 Use **Continuity** at the top of a conversation. Choose a project and **Start remembering**. Enable **Use these settings for new objectives** to reuse that project automatically on this PC. Check the project label before you switch tasks. A recorded objective keeps its project. Starting another objective lets you change projects.
@@ -17,7 +26,7 @@ Use **Continuity** at the top of a conversation. Choose a project and **Start re
 - **Speak up when it matters** checks draft text locally and can show the prior statement above the composer. A new priority conflict caught at send time can hold a message once. Review the source, edit the message or send it again. Closing the suggestion silences it for 30 minutes. **Tomorrow** defers it for 24 hours. A personal priority entered under the expandable heading applies to local suggestions across projects and stays out of automatic model excerpts.
 - **Share relevant excerpts with the model** is a separate choice. On send, Bridge can add up to seven short historical quotes from the chosen project, including previously local conversations. The context can include a past plan, goals, preferences or solutions. Ask “Where were we?” to recover the last exchange. The quotes travel through the gateway and can remain in provider and gateway history. Local draft checks never transmit the draft. Images require their own separate control.
 - In **Memory → Conversations**, search past turns, review a saved plan, resume an objective or erase its local journal. **Insights** shows the source of goals, preferences, decisions, lessons, reported fixes and intentions. Dismiss a mistaken suggestion or mark a reminder done. **Include inactive** shows past decisions and corrections. Erasing a journal removes its own insights and search entries. Other records, exported files and messages previously sent are separate.
-- While the app is open, Bridge checks the visible project's reminders on return and roughly once per minute when idle. Try “Remind me in 20 minutes” or “Revisit the artwork after we release Atlas.” A report such as “We shipped Atlas” can trigger a follow-up. These are in-app suggestions, not scheduled jobs. No unattended execution, notifications outside Bridge or microphone interception are enabled.
+- While the app is open, Bridge checks the visible project's reminders on return and roughly once per minute when idle. Try “Remind me in 20 minutes” or “Revisit the artwork after we release Atlas.” A report such as “We shipped Atlas” can trigger a follow-up. These suggestions stay inside Bridge and never start a microphone or run a job.
 - Recognition uses English patterns, saved dates, word matching and explicit statements. It can miss an indirect request or misread a claim. A reported completion is not independent verification. Recent statements and relevant search results get priority. The journal keeps submitted text until deletion, coalesces repeated insights, and periodically refreshes short summaries. It omits some recognizable credentials on a best-effort basis. Keep secrets out of conversations. The local SQLite database has no additional encryption.
 
 ## Memory diagnostics
@@ -65,6 +74,8 @@ To uninstall, quit Bridge and use Windows Installed apps. The uninstaller preser
 
 Use Node 24. From this directory run `node --test *.test.cjs` on Linux. Set `BRIDGE_TEST_ENGINE=1` to include the integration test after a root-level frozen pnpm install and `pnpm run build:runtime`. Tests use temporary profiles. For development set `BRIDGE_DEV_NODE` to the absolute path of Node and run Electron 45.7.0 on this directory. This uses the current repository and a development profile. Interactive sign-in targets the Windows installation.
 
+For the microphone and playback smoke test, run `electron --use-fake-device-for-media-stream --mute-audio voice-audio.test.cjs`. The integration test checks the real gateway catalog, voice methods, audio negotiation and signed-out failure with an empty test profile. It uses no account. For a Windows acceptance pass, sign in, start voice on a fresh objective, ask for a long reply, interrupt it with a correction, then mute, unmute and hang up. Verify a typed follow-up continues in the same conversation. Minimize during a second call and confirm microphone use stops.
+
 Package only from a published, clean revision of the custom branch. On a Linux builder use Node 24, @electron/asar 4.3.4, resedit 3.1.1, Python 3.11+, NSIS 3.11 with the amd64 Unicode stub, and 7-Zip. Keep packaging inputs and output outside the source tree. Use these Windows x64 archives, checking SHA-256 before extracting.
 
 | Archive | SHA-256 |
@@ -78,7 +89,7 @@ Extract Electron into an empty payload, leaving out electron.exe and resources/d
 
 ```sh
 node installer/package.cjs "$PAYLOAD" "$ELECTRON_EXE" "$ICON"
-python3 installer/build.py "$PAYLOAD" "$OUTPUT" --icon "$ICON" --art "$ART" --version 0.4.0
+python3 installer/build.py "$PAYLOAD" "$OUTPUT" --icon "$ICON" --art "$ART" --version 0.5.0
 python3 installer/verify.py "$PAYLOAD" "$OUTPUT"
 ```
 

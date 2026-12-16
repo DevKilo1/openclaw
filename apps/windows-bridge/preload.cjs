@@ -13,6 +13,13 @@ contextBridge.exposeInMainWorld("bridge", {
   memory: (action, arg) => ipcRenderer.invoke("memory", action, arg),
   request: (action, key, value, id, refs, project) =>
     ipcRenderer.invoke("request", action, key, value, id, refs, project),
+  voice: (op, args = {}) => {
+    if (op === "arm" && !navigator.userActivation.isActive) {
+      return Promise.resolve(false);
+    }
+    return ipcRenderer.invoke("voice", op, args);
+  },
+  onVoice: (callback) => subscribe("voice-event", callback),
   onProgress: (callback) => subscribe("progress", callback),
   onEvent: (callback) => subscribe("event", callback),
 });

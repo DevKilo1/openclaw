@@ -322,6 +322,23 @@
       warning(s);
     }
   }
+  async function prepareJournal(s) {
+    const c = await settingsFor(s);
+    if (!c?.enabled || s !== current) {
+      return;
+    }
+    if (!sessions.has(s.key) && !c.bound) {
+      const applied = await request("configure", {
+        sessionKey: s.key,
+        project: c.project,
+        enabled: true,
+        share: c.share,
+        interrupt: c.interrupt,
+      });
+      s.continuity = applied;
+      s.configured = Promise.resolve(applied);
+    }
+  }
   async function before(s, text) {
     clearTimeout(timer);
     const c = await settingsFor(s);
@@ -329,17 +346,7 @@
       return true;
     }
     try {
-      if (!sessions.has(s.key) && !c.bound) {
-        const applied = await request("configure", {
-          sessionKey: s.key,
-          project: c.project,
-          enabled: true,
-          share: c.share,
-          interrupt: c.interrupt,
-        });
-        s.continuity = applied;
-        s.configured = Promise.resolve(applied);
-      }
+      await prepareJournal(s);
       const seen = shown?.info.id;
       const info = await check(s, text);
       if (
@@ -467,7 +474,19 @@
       warning(s);
     }
   }
-  window.bridgeContinuity = { before, start, end, checkpoint, reconcile };
+  window.bridgeContinuity = {
+    settingsFor,
+    prepareJournal,
+    voiceTurn: (s, row, key) => write(s, row.role, row.text, "done", key),
+    voiceAdvice: (s, query) => request("advise", { ...scope(s), query }),
+    voiceDismiss: (s, id) => request("snooze", { ...scope(s), id }),
+    warning,
+    before,
+    start,
+    end,
+    checkpoint,
+    reconcile,
+  };
   const health = el("health-dialog");
   function size(n) {
     return n == null

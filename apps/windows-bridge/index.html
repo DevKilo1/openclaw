@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src blob:; form-action 'none'; base-uri 'none'"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src blob:; worker-src 'self'; form-action 'none'; base-uri 'none'"
     />
     <title>Bridge</title>
     <link rel="stylesheet" href="style.css" />
@@ -12,11 +12,15 @@
     <link rel="stylesheet" href="journal.css" />
     <link rel="stylesheet" href="media.css" />
     <link rel="stylesheet" href="continuity.css" />
+    <link rel="stylesheet" href="voice.css" />
     <script defer src="renderer.js"></script>
     <script defer src="media-ui.js"></script>
     <script defer src="memories.js"></script>
     <script defer src="journal-ui.js"></script>
     <script defer src="continuity-ui.js"></script>
+    <script defer src="voice-audio.js"></script>
+    <script defer src="voice-captions.js"></script>
+    <script defer src="voice-ui.js"></script>
   </head>
   <body>
     <nav>
@@ -120,6 +124,15 @@
               checklist</label
             >
             <button
+              id="voice-open"
+              title="Real-time voice"
+              aria-label="Real-time voice"
+            >
+              <svg viewBox="0 0 24 24">
+                <path d="M3 10v4M7.5 6v12M12 3v18M16.5 7v10M21 10v4" /></svg
+              ><span>Voice</span>
+            </button>
+            <button
               id="submit"
               class="primary"
               title="Send (Enter)"
@@ -167,6 +180,68 @@
       </div>
       <div id="stamp"></div>
     </aside>
+    <dialog id="voice-panel" aria-labelledby="voice-title">
+      <div class="voice-head">
+        <img src="bridge.svg" width="29" height="29" alt="" />
+        <h2 id="voice-title">Live voice</h2>
+        <span id="voice-timer" hidden></span>
+        <button id="voice-close" aria-label="Close voice" class="square">
+          ×
+        </button>
+      </div>
+      <div id="voice-stage">
+        <canvas
+          id="voice-art"
+          width="800"
+          height="360"
+          aria-hidden="true"
+        ></canvas>
+        <div id="voice-state" role="status">Ready to talk</div>
+        <span id="voice-objective"></span>
+      </div>
+      <div id="voice-setup">
+        <label for="voice-choice"
+          >Voice<select id="voice-choice"></select
+        ></label>
+        <p>
+          OpenAI receives live microphone audio and objective context. The voice
+          model can ask your agent to work under this profile’s permissions.
+          OpenClaw saves transcripts in chat history.
+        </p>
+        <label id="voice-cue-box" hidden
+          ><input id="voice-cues" type="checkbox" checked />Speak brief local
+          reminders when available</label
+        >
+        <p id="voice-privacy"></p>
+        <button class="primary" id="voice-start">Start voice</button>
+        <small>ChatGPT sign-in · Uses your plan allowance</small>
+      </div>
+      <div id="voice-live" hidden>
+        <div id="voice-captions" role="log" aria-label="Live captions"></div>
+        <section id="voice-reminder" hidden>
+          <button id="voice-dismiss" aria-label="Dismiss reminder">×</button
+          ><strong id="voice-reason"></strong>
+          <p id="voice-quote"></p>
+        </section>
+        <div class="voice-controls">
+          <button id="voice-mute" aria-pressed="false">
+            <svg viewBox="0 0 24 24">
+              <rect x="9" y="3" width="6" height="12" rx="3" />
+              <path d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6" />
+              <path id="voice-slash" d="M3 3l18 18" /></svg
+            ><span>Mute</span>
+          </button>
+          <button id="voice-end">
+            <svg viewBox="0 0 24 24">
+              <path
+                d="M3 16l4-2v-3a15 15 0 0 1 10 0v3l4 2 1-3c0-4-6-6-10-6S2 9 2 13Z"
+              /></svg
+            >End call
+          </button>
+        </div>
+      </div>
+      <div id="voice-error" role="alert" hidden></div>
+    </dialog>
     <dialog id="config" aria-labelledby="config-title">
       <h2 id="config-title">OpenClaw Bridge</h2>
       <p id="engine-summary"></p>

@@ -6,6 +6,7 @@ const path = require("node:path");
 const os = require("node:os");
 const { once } = require("node:events");
 const { fork } = require("node:child_process");
+const { setTimeout: wait } = require("node:timers/promises");
 const {
   profile,
   environment,
@@ -14,6 +15,7 @@ const {
   startEngine,
 } = require("./engine.cjs");
 const { createGateway } = require("./gateway.cjs");
+const { MODEL, VOICES } = require("./voice-relay.cjs");
 
 function temporary(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "Bridge test & data-"));
@@ -121,8 +123,63 @@ test(
     assert.deepEqual(await result, [0, null]);
   },
 );
+async function checkSignedOutVoice(gateway, hello, sessionKey) {
+  for (const method of [
+    "talk.catalog",
+    "talk.session.create",
+    "talk.session.appendAudio",
+    "talk.session.acknowledgeMark",
+    "talk.session.cancelOutput",
+    "talk.session.close",
+  ]) {
+    assert.ok(hello.features.methods.includes(method), method);
+  }
+  assert.ok(hello.features.events.includes("talk.event"));
+  const catalog = await gateway.request("talk.catalog").catch(async (error) => {
+    if (!error.message.includes("(UNAVAILABLE)")) {
+      throw error;
+    }
+    await wait(500);
+    return gateway.request("talk.catalog");
+  });
+  const provider = catalog.realtime.providers.find((p) => p.id === "openai");
+  assert.ok(provider);
+  assert.equal(provider.configured, false);
+  assert.ok(provider.models.includes(MODEL));
+  assert.ok(provider.transports.includes("gateway-relay"));
+  assert.ok(provider.brains.includes("agent-consult"));
+  for (const voice of VOICES) {
+    assert.ok(provider.voicesByModel[MODEL].includes(voice), voice);
+  }
+  for (const formats of [
+    provider.inputAudioFormats,
+    provider.outputAudioFormats,
+  ]) {
+    assert.ok(
+      formats.some(
+        (f) =>
+          f.encoding === "pcm16" &&
+          f.sampleRateHz === 24000 &&
+          f.channels === 1,
+      ),
+    );
+  }
+  await assert.rejects(
+    gateway.request("talk.session.create", {
+      sessionKey,
+      provider: "openai",
+      model: MODEL,
+      mode: "realtime",
+      transport: "gateway-relay",
+      brain: "agent-consult",
+      voice: "juniper",
+    }),
+    /\(UNAVAILABLE\)/,
+  );
+}
+
 test(
-  "built OpenClaw handles Bridge startup, session requests, reconnect and shutdown",
+  "built OpenClaw handles Bridge startup, signed-out voice, session requests, reconnect and shutdown",
   { skip: process.env.BRIDGE_TEST_ENGINE !== "1", timeout: 235000 },
   async (t) => {
     const root = temporary(t);
@@ -142,6 +199,7 @@ test(
         (await gateway.request("sessions.messages.subscribe", { key }))
           .subscribed,
       );
+      await checkSignedOutVoice(gateway, hello, key);
       assert.equal(
         (await gateway.request("chat.history", { sessionKey: key, limit: 50 }))
           .messages.length,

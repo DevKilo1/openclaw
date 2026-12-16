@@ -1,0 +1,238 @@
+#voice-open {
+  padding: 7px 10px;
+  background: #36373a;
+  border-radius: 12px;
+  gap: 6px;
+  font-weight: 500;
+}
+#voice-open:hover:not(:disabled) {
+  background: #48494e;
+}
+#voice-open svg {
+  stroke: var(--peach);
+  stroke-width: 2.2;
+}
+#voice-panel {
+  width: min(482px, 94vw);
+  max-width: none;
+  max-height: 94vh;
+  padding: 20px 25px 24px;
+  border-radius: 24px;
+  background: linear-gradient(155deg, #252528, #1d1e21 52%);
+  box-shadow: 0 24px 100px #0009;
+}
+#voice-panel::backdrop {
+  background: #08090bcc;
+  backdrop-filter: blur(4px);
+}
+.voice-head,
+.voice-controls,
+#voice-setup label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.voice-head h2 {
+  margin: 0 auto 0 0;
+  font-size: 17px;
+  font-weight: 600;
+}
+#voice-close,
+#voice-dismiss {
+  font-size: 23px;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  color: var(--muted);
+}
+#voice-timer {
+  font-variant-numeric: tabular-nums;
+  color: var(--mint);
+  font-size: 13px;
+}
+#voice-stage {
+  text-align: center;
+  margin: 0 0 21px;
+}
+#voice-art {
+  display: block;
+  margin: 0 auto;
+  width: 100%;
+  height: clamp(104px, 24vh, 202px);
+  object-fit: contain;
+}
+#voice-state {
+  font-size: 23px;
+  letter-spacing: -0.4px;
+  font-weight: 550;
+  margin: 0 0 3px;
+}
+#voice-objective {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+  font-size: 13px;
+}
+#voice-setup label {
+  font-size: 14px;
+}
+#voice-setup select {
+  margin-left: auto;
+  padding: 7px 10px;
+  min-width: 155px;
+  background: #303135;
+  color: inherit;
+  font: inherit;
+  outline-color: var(--peach);
+  border: 1px solid #494a4f;
+  border-radius: 9px;
+}
+#voice-cues {
+  accent-color: var(--peach);
+  height: 16px;
+  width: 16px;
+  margin: 0;
+}
+#voice-setup small {
+  display: block;
+  margin: 11px auto 0;
+  text-align: center;
+  color: var(--muted);
+}
+#voice-panel p {
+  overflow-wrap: anywhere;
+}
+#voice-start {
+  width: 100%;
+  height: 44px;
+  border-radius: 14px;
+  font-size: 15px;
+}
+#voice-captions {
+  height: clamp(108px, 22vh, 202px);
+  padding: 12px 8px 8px 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #555 transparent;
+  border-top: 1px solid #ffffff16;
+}
+#voice-captions:empty::after {
+  content: "Talk naturally. You can interrupt at any time.";
+  display: block;
+  margin: 7% auto;
+  color: var(--muted);
+  font-size: 14px;
+  text-align: center;
+}
+#voice-captions > div {
+  display: grid;
+  grid-template-columns: 52px 1fr;
+  gap: 8px;
+  font-size: 15px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  margin-bottom: 12px;
+}
+#voice-captions strong {
+  font-size: 13px;
+  padding-top: 2px;
+  color: var(--peach);
+  font-weight: 600;
+}
+#voice-captions .user strong {
+  color: var(--mint);
+}
+#voice-captions .partial span {
+  color: #c3c3c7;
+}
+#voice-reminder {
+  background: #ffac730c;
+  border: 1px solid #ffac7338;
+  padding: 13px 15px;
+  border-radius: 14px;
+  margin: 8px 0;
+  font-size: 13px;
+}
+#voice-reminder strong {
+  color: var(--peach);
+  font-weight: 600;
+}
+#voice-reminder p {
+  max-height: 52px;
+  overflow: auto;
+  margin: 4px 0 0;
+}
+#voice-dismiss {
+  float: right;
+  line-height: 1;
+  margin: -6px -8px 0 5px;
+}
+.voice-controls {
+  justify-content: center;
+  gap: 14px;
+  margin-top: 19px;
+}
+.voice-controls button {
+  height: 47px;
+  min-width: 137px;
+  border-radius: 24px;
+  font-size: 15px;
+  font-weight: 550;
+}
+#voice-end {
+  color: white;
+  background: #c73f45;
+}
+#voice-end:hover {
+  background: #d64a52;
+}
+#voice-mute {
+  border: 1px solid #505056;
+  background: #333439;
+}
+#voice-mute:hover {
+  background: #45464a;
+}
+#voice-mute[aria-pressed="true"] {
+  background: #eee;
+  color: #171719;
+}
+#voice-mute[aria-pressed="false"] #voice-slash {
+  display: none;
+}
+#voice-error {
+  font-size: 13px;
+  color: #ffb0a9;
+  background: #a4514220;
+  padding: 10px 12px;
+  margin-top: 10px;
+  border-radius: 10px;
+}
+@media (max-width: 1150px) {
+  #voice-open span {
+    display: none;
+  }
+}
+@media (max-height: 690px) {
+  #voice-art {
+    height: clamp(85px, 17vh, 124px);
+  }
+  #voice-stage {
+    margin: 0 0 12px;
+  }
+  #voice-panel {
+    padding: 13px 23px;
+  }
+  #voice-setup p {
+    margin: 7px 0 10px;
+    line-height: 1.4;
+  }
+  #voice-captions {
+    height: 18vh;
+  }
+  .voice-controls {
+    margin-top: 10px;
+  }
+}

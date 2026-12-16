@@ -6,6 +6,7 @@ const {
   ipcMain,
   session,
   Menu,
+  powerMonitor,
   Tray,
   dialog,
   shell,
@@ -20,6 +21,8 @@ const { prepare } = require("./prepare.cjs");
 
 const { memoryService } = require("./memory.cjs");
 const { captureWindow, allowWindowCapture } = require("./capture.cjs");
+const { createMicGate } = require("./voice-permission.cjs");
+const { createVoiceRelay, VOICES } = require("./voice-relay.cjs");
 let gatewayPolicy;
 const entry = path.join(__dirname, "index.html");
 const localUrl = pathToFileURL(entry).href;
@@ -44,6 +47,18 @@ let win,
   retry,
   quitting = false,
   failures = 0;
+const mic = createMicGate({ getWindow: () => win, entryUrl: localUrl });
+let voiceGrant = false;
+const voice = createVoiceRelay({
+  getGateway: () => gateway,
+  emit: (event) => send("voice-event", event),
+});
+function endVoice() {
+  mic.reset();
+  voiceGrant = false;
+  send("voice-event", { type: "shutdown" });
+  void voice.close();
+}
 let activity = { stage: 0, detail: "Checking the installed version" };
 let generation = 0;
 const lifecycle = new AbortController();
@@ -120,6 +135,7 @@ function report(stage, detail, extra = {}) {
   send("progress", activity);
 }
 function closeConnection() {
+  endVoice();
   generation++;
   gateway?.close();
   gateway = undefined;
@@ -152,7 +168,14 @@ async function connect() {
       }
     },
     onEvent: (name, payload) => {
-      if (generation !== active || !allowedSession(payload?.sessionKey)) {
+      if (generation !== active) {
+        return;
+      }
+      if (name === "talk.event") {
+        voice.event(payload);
+        return;
+      }
+      if (!allowedSession(payload?.sessionKey)) {
         return;
       }
       if (
@@ -315,10 +338,19 @@ if (!app.requestSingleInstanceLock()) {
     }
   });
   app.whenReady().then(() => {
-    session.defaultSession.setPermissionRequestHandler((web, perm, cb) =>
-      cb(allowWindowCapture(web, perm)),
+    session.defaultSession.setPermissionRequestHandler(
+      (web, perm, cb, details) => {
+        if (mic.request(web, perm, details)) {
+          voiceGrant = true;
+          cb(true);
+          return;
+        }
+        cb(allowWindowCapture(web, perm));
+      },
     );
-    session.defaultSession.setPermissionCheckHandler(() => false);
+    session.defaultSession.setPermissionCheckHandler(
+      (web, perm, origin, details) => mic.check(web, perm, origin, details),
+    );
     win = new BrowserWindow({
       width: 1250,
       height: 815,
@@ -338,6 +370,12 @@ if (!app.requestSingleInstanceLock()) {
       },
     });
     win.removeMenu();
+    win.on("hide", endVoice);
+    win.on("minimize", endVoice);
+    powerMonitor.on("suspend", endVoice);
+    powerMonitor.on("lock-screen", endVoice);
+    win.webContents.on("did-start-navigation", endVoice);
+    win.webContents.on("render-process-gone", endVoice);
     win.webContents.on("will-navigate", (e) => e.preventDefault());
     win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     if (process.platform === "win32") {
@@ -359,6 +397,39 @@ if (!app.requestSingleInstanceLock()) {
       });
     }
     void memories.dispatch("metrics").catch(() => {});
+    handle("voice", async (op, args) => {
+      if (op === "voices") {
+        return [...VOICES];
+      }
+      if (op === "stop") {
+        voiceGrant = false;
+        mic.reset();
+        return voice.request("stop", args);
+      }
+      if (
+        !gateway ||
+        activity.stage !== 5 ||
+        activity.error ||
+        !activity.account ||
+        !win.isVisible() ||
+        win.isMinimized()
+      ) {
+        throw new Error("Open Bridge and sign in to start live voice.");
+      }
+      if (op === "arm") {
+        voiceGrant = false;
+        return mic.arm();
+      }
+      if (op === "start") {
+        if (!voiceGrant) {
+          throw new Error(
+            "Select Start voice to enable the microphone for this call.",
+          );
+        }
+        voiceGrant = false;
+      }
+      return voice.request(op, args);
+    });
     handle("memory", (action, arg) => memories.dispatch(action, arg));
     handle("snapshot", () => activity);
     handle("retry", () => {

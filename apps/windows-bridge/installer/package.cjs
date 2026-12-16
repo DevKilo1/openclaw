@@ -33,6 +33,13 @@ const files = [
   "journal.css",
   "media-ui.js",
   "media.css",
+  "voice-relay.cjs",
+  "voice-permission.cjs",
+  "voice-ui.js",
+  "voice.css",
+  "voice-audio.js",
+  "voice-captions.js",
+  "voice-worklet.js",
 ];
 async function pack(folder, electron, ico) {
   if (!folder || !electron || !ico) {
