@@ -8,8 +8,8 @@ const protocol = 4;
 const scopes = ["operator.read", "operator.write"];
 const client = {
   id: "gateway-client",
-  displayName: "Windows Bridge",
-  version: "0.1.0",
+  displayName: "OpenClaw Bridge",
+  version: "0.2.0",
   platform: "win32",
   mode: "ui",
 };
@@ -29,8 +29,9 @@ function loadIdentity(userData) {
     );
   }
   const key = crypto.createPrivateKey(fs.readFileSync(file));
-  if (key.asymmetricKeyType !== "ed25519")
+  if (key.asymmetricKeyType !== "ed25519") {
     throw new Error("Invalid desktop identity.");
+  }
   const publicKey = crypto.createPublicKey(key).export({ format: "jwk" }).x;
   const id = crypto
     .createHash("sha256")
@@ -104,10 +105,11 @@ function rejection(error, connecting) {
       "This desktop needs an OpenClaw Gateway supporting protocol 4.",
     );
   }
-  if (connecting)
+  if (connecting) {
     return new Error(
       "OpenClaw rejected the connection. Check the token and device approval.",
     );
+  }
   const code = error?.code;
   const label =
     typeof code === "string" && /^[A-Z_]{1,60}$/.test(code)
@@ -123,12 +125,15 @@ function createGateway({ userData, onStatus = () => {}, onEvent = () => {} }) {
     current?.retire(new Error("Gateway connection closed."));
   }
 
-  async function connect(token = "", port = 18789) {
-    if (!Number.isInteger(port) || port < 1 || port > 65535)
+  async function connect(inputToken = "", port = 18789) {
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
       throw new Error("Invalid local port.");
-    if (typeof token !== "string") throw new Error("Invalid gateway token.");
+    }
+    if (typeof inputToken !== "string") {
+      throw new Error("Invalid gateway token.");
+    }
     close();
-    token = token.trim();
+    let token = inputToken.trim();
     const identity = loadIdentity(userData);
     const socket = new WebSocket("ws://127.0.0.1:" + port);
     const waiting = new Map();
@@ -142,10 +147,14 @@ function createGateway({ userData, onStatus = () => {}, onEvent = () => {} }) {
     );
 
     function retire(reason) {
-      if (current !== connection) return;
+      if (current !== connection) {
+        return;
+      }
       current = undefined;
       clearTimeout(watchdog);
-      if (!connection.ready) hello.reject(reason);
+      if (!connection.ready) {
+        hello.reject(reason);
+      }
       for (const entry of waiting.values()) {
         clearTimeout(entry.timer);
         entry.reject(reason);
@@ -175,7 +184,9 @@ function createGateway({ userData, onStatus = () => {}, onEvent = () => {} }) {
     function receive(frame) {
       if (frame?.type === "event") {
         if (frame.event === "connect.challenge") {
-          if (connectId) throw new Error("Repeated gateway challenge.");
+          if (connectId) {
+            throw new Error("Repeated gateway challenge.");
+          }
           connectId = crypto.randomUUID();
           const params = handshake(identity, frame.payload, token);
           token = "";
@@ -188,16 +199,23 @@ function createGateway({ userData, onStatus = () => {}, onEvent = () => {} }) {
             }),
           );
         } else if (connection.ready && typeof frame.event === "string") {
-          if (frame.event === "tick") watchdog.refresh();
+          if (frame.event === "tick") {
+            watchdog.refresh();
+          }
           onEvent(frame.event, frame.payload);
         }
         return;
       }
-      if (frame?.type !== "res") return;
+      if (frame?.type !== "res") {
+        return;
+      }
       if (!connection.ready) {
-        if (!connectId || frame.id !== connectId)
+        if (!connectId || frame.id !== connectId) {
           throw new Error("Unexpected handshake response.");
-        if (frame.ok !== true) throw rejection(frame.error, true);
+        }
+        if (frame.ok !== true) {
+          throw rejection(frame.error, true);
+        }
         const result = frame.payload;
         if (result?.type !== "hello-ok" || result.protocol !== protocol) {
           throw new Error(
@@ -227,15 +245,22 @@ function createGateway({ userData, onStatus = () => {}, onEvent = () => {} }) {
         return;
       }
       const entry = waiting.get(frame.id);
-      if (!entry) return;
+      if (!entry) {
+        return;
+      }
       waiting.delete(frame.id);
       clearTimeout(entry.timer);
-      if (frame.ok === true) entry.resolve(frame.payload);
-      else entry.reject(rejection(frame.error, false));
+      if (frame.ok === true) {
+        entry.resolve(frame.payload);
+      } else {
+        entry.reject(rejection(frame.error, false));
+      }
     }
 
-    socket.onmessage = ({ data }) => {
-      if (current !== connection) return;
+    socket.addEventListener("message", ({ data }) => {
+      if (current !== connection) {
+        return;
+      }
       try {
         receive(JSON.parse(data));
       } catch (error) {
@@ -245,18 +270,24 @@ function createGateway({ userData, onStatus = () => {}, onEvent = () => {} }) {
             : error,
         );
       }
-    };
-    socket.onerror = () =>
-      retire(new Error("Cannot reach OpenClaw on 127.0.0.1:" + port + "."));
-    socket.onclose = () => retire(new Error("OpenClaw closed the connection."));
+    });
+    socket.addEventListener("error", () =>
+      retire(new Error("Cannot reach OpenClaw on 127.0.0.1:" + port + ".")),
+    );
+    socket.addEventListener("close", () =>
+      retire(new Error("OpenClaw closed the connection.")),
+    );
     onStatus("connecting");
     return hello.promise;
   }
 
   async function request(method, params = {}) {
-    if (!current?.ready) throw new Error("Connect to OpenClaw first.");
-    if (method === "connect")
+    if (!current?.ready) {
+      throw new Error("Connect to OpenClaw first.");
+    }
+    if (method === "connect") {
       throw new Error("Use connect to start a new session.");
+    }
     return current.send(method, params);
   }
 

@@ -5,10 +5,13 @@ function subscribe(topic, callback) {
   return () => ipcRenderer.off(topic, listener);
 }
 contextBridge.exposeInMainWorld("bridge", {
-  connect: (token, port) => ipcRenderer.invoke("connect", token, port),
-  disconnect: () => ipcRenderer.invoke("disconnect"),
+  snapshot: () => ipcRenderer.invoke("snapshot"),
+  retry: () => ipcRenderer.invoke("retry"),
+  login: () => ipcRenderer.invoke("login"),
+  folder: () => ipcRenderer.invoke("folder"),
+  quit: () => ipcRenderer.invoke("quit"),
   request: (action, key, value, id) =>
     ipcRenderer.invoke("request", action, key, value, id),
-  onState: (callback) => subscribe("state", callback),
+  onProgress: (callback) => subscribe("progress", callback),
   onEvent: (callback) => subscribe("event", callback),
 });

@@ -1,15 +1,49 @@
-const { app, BrowserWindow, ipcMain, session } = require("electron");
+"use strict";
+const {
+  app,
+  BrowserWindow,
+  ipcMain,
+  session,
+  Menu,
+  Tray,
+  dialog,
+  shell,
+} = require("electron");
+const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { createGateway } = require("./gateway.cjs");
 const { buildRequest, allowedSession } = require("./requests.cjs");
+const { startEngine, accountLogin, checkAccount } = require("./engine.cjs");
+const { prepare } = require("./prepare.cjs");
 
 const entry = path.join(__dirname, "index.html");
 const localUrl = pathToFileURL(entry).href;
-let win;
-let gateway;
+const packaged = app.isPackaged;
+const root = packaged
+  ? path.join(process.env.LOCALAPPDATA, "Bridge-harness")
+  : path.join(app.getPath("userData"), "development");
+const runtime = packaged
+  ? path.join(path.dirname(process.execPath), "runtime")
+  : path.dirname(
+      process.env.BRIDGE_DEV_NODE ||
+        process.env.npm_node_execpath ||
+        process.execPath,
+    );
+const icon = path.join(__dirname, "bridge.png");
+let win,
+  tray,
+  gateway,
+  engine,
+  src,
+  booting,
+  retry,
+  quitting = false,
+  failures = 0;
+let activity = { stage: 0, detail: "Checking the installed version" };
 let generation = 0;
-app.setName("Bridge");
+const lifecycle = new AbortController();
+app.setName("OpenClaw Bridge");
 app.setAppUserModelId("OpenClaw.Bridge.Desktop");
 
 function send(type, ...values) {
@@ -17,33 +51,46 @@ function send(type, ...values) {
     win.webContents.send(type, ...values);
   }
 }
-
-function disconnect() {
+function report(stage, detail, extra = {}) {
+  activity = { stage, detail, ...extra };
+  send("progress", activity);
+}
+function closeConnection() {
   generation++;
   gateway?.close();
   gateway = undefined;
-  send("state", "disconnected");
 }
-
-async function connect(token, port) {
-  if (
-    typeof token !== "string" ||
-    token.length > 8192 ||
-    !Number.isInteger(port) ||
-    port < 1 ||
-    port > 65535
-  ) {
-    throw new Error("Check the gateway port and token.");
+function recover() {
+  if (quitting || booting || retry) {
+    return;
   }
-  disconnect();
+  closeConnection();
+  if (++failures > 3) {
+    report(4, "Bridge lost its local connection. Check the engine and retry.", {
+      error: true,
+    });
+    return;
+  }
+  report(4, "Connection interrupted. Reconnecting…");
+  retry = setTimeout(() => {
+    retry = null;
+    boot();
+  }, 1000 * failures);
+}
+async function connect() {
+  closeConnection();
   const active = generation;
   gateway = createGateway({
     userData: app.getPath("userData"),
     onStatus: (state) => {
-      if (generation === active) send("state", state);
+      if (generation === active && state === "disconnected") {
+        recover();
+      }
     },
     onEvent: (name, payload) => {
-      if (generation !== active || !allowedSession(payload?.sessionKey)) return;
+      if (generation !== active || !allowedSession(payload?.sessionKey)) {
+        return;
+      }
       if (
         name === "agent" &&
         payload.stream === "plan" &&
@@ -56,41 +103,154 @@ async function connect(token, port) {
           markdown: payload.data.explanation,
         });
       }
-      if (name === "progressCard.changed" || name === "chat") {
+      if (name === "chat" || name === "progressCard.changed") {
         send("event", name, payload);
       }
     },
   });
-  const hello = await gateway.connect(token, port);
-  if (active !== generation) throw new Error("Connection changed.");
-  const methods = hello?.features?.methods;
+  const hello = await gateway.connect(engine.token, engine.port);
+  const account = await checkAccount(gateway);
+  if (active !== generation || !engine.isAlive()) {
+    throw new Error("The local engine stopped. Retry startup.");
+  }
+  const methods = hello.features?.methods;
   return {
     progress: !Array.isArray(methods) || methods.includes("progressCard.get"),
+    account,
   };
 }
-
+async function open(login) {
+  const signal = lifecycle.signal;
+  if (!src) {
+    if (packaged) {
+      const release = JSON.parse(
+        fs.readFileSync(
+          path.join(process.resourcesPath, "bridge-release.json"),
+          "utf8",
+        ),
+      );
+      src = await prepare({
+        root,
+        runtime,
+        revision: release.commit,
+        report,
+        signal,
+      });
+    } else {
+      src = path.resolve(__dirname, "../..");
+    }
+  }
+  signal.throwIfAborted();
+  let loginResult;
+  if (login) {
+    report(
+      4,
+      "Complete the OpenAI sign-in in the window that opens. You can close that window to cancel.",
+      { authorizing: true },
+    );
+    closeConnection();
+    await engine?.stop();
+    engine = undefined;
+    loginResult = await accountLogin({ root, runtime, src });
+  }
+  signal.throwIfAborted();
+  if (!engine?.isAlive()) {
+    report(3, "Starting the private local engine");
+    engine = await startEngine({ root, runtime, src, signal, onExit: recover });
+  }
+  report(4, "Connecting to your Bridge profile");
+  const status = await connect();
+  failures = 0;
+  const authNotice =
+    login && !status.account
+      ? loginResult
+        ? "OpenClaw did not find a usable account after sign-in. Please try again."
+        : "Sign-in was canceled or failed. Select Sign in with ChatGPT to retry."
+      : "";
+  report(
+    5,
+    status.account
+      ? "Ready"
+      : authNotice || "Sign in to start your first objective.",
+    { ...status, authNotice },
+  );
+}
+function boot(login = false) {
+  if (booting || quitting) {
+    return;
+  }
+  clearTimeout(retry);
+  retry = null;
+  booting = open(login)
+    .catch((err) => {
+      if (!quitting) {
+        closeConnection();
+        report(activity.stage, err.message || "Could not start OpenClaw.", {
+          error: true,
+        });
+      }
+    })
+    .finally(() => {
+      booting = null;
+    });
+}
 function handle(name, action) {
   ipcMain.handle(name, async (event, ...args) => {
     if (
       event.sender !== win.webContents ||
       event.senderFrame !== win.webContents.mainFrame ||
       event.senderFrame.url !== localUrl
-    )
+    ) {
       throw new Error("Unknown window.");
+    }
     return action(...args);
   });
 }
-
+function show() {
+  if (win?.isMinimized()) {
+    win.restore();
+  }
+  win?.show();
+  win?.focus();
+}
+async function quit() {
+  if (quitting) {
+    return;
+  }
+  if (activity.stage < 5 && !activity.error) {
+    const r = await dialog.showMessageBox(win, {
+      type: "question",
+      message: "Stop setup and quit Bridge?",
+      detail: "Setup will resume when you open the app again.",
+      buttons: ["Keep running", "Quit"],
+      cancelId: 0,
+      defaultId: 0,
+    });
+    if (r.response !== 1) {
+      return;
+    }
+  }
+  quitting = true;
+  clearTimeout(retry);
+  lifecycle.abort();
+  closeConnection();
+  await engine?.stop();
+  tray?.destroy();
+  app.quit();
+}
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on("second-instance", () => {
-    if (win?.isMinimized()) win.restore();
-    win?.focus();
+  app.on("second-instance", show);
+  app.on("before-quit", (e) => {
+    if (!quitting) {
+      e.preventDefault();
+      void quit();
+    }
   });
   app.whenReady().then(() => {
-    session.defaultSession.setPermissionRequestHandler(
-      (_contents, _permission, callback) => callback(false),
+    session.defaultSession.setPermissionRequestHandler((_web, _perm, cb) =>
+      cb(false),
     );
     session.defaultSession.setPermissionCheckHandler(() => false);
     win = new BrowserWindow({
@@ -98,8 +258,8 @@ if (!app.requestSingleInstanceLock()) {
       height: 815,
       minWidth: 800,
       minHeight: 540,
-      icon: path.join(__dirname, "bridge.png"),
-      backgroundColor: "#171819",
+      icon,
+      backgroundColor: "#191a1c",
       title: "Bridge",
       autoHideMenuBar: true,
       show: false,
@@ -112,22 +272,63 @@ if (!app.requestSingleInstanceLock()) {
       },
     });
     win.removeMenu();
-    win.webContents.on("will-navigate", (event) => event.preventDefault());
+    win.webContents.on("will-navigate", (e) => e.preventDefault());
     win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-    win.webContents.on("render-process-gone", disconnect);
-    win.webContents.on("did-start-loading", disconnect);
-    handle("connect", connect);
-    handle("disconnect", disconnect);
+    if (process.platform === "win32") {
+      tray = new Tray(icon);
+      tray.setToolTip("OpenClaw Bridge");
+      tray.setContextMenu(
+        Menu.buildFromTemplate([
+          { label: "Open Bridge", click: show },
+          { type: "separator" },
+          { label: "Quit Bridge", click: () => void quit() },
+        ]),
+      );
+      tray.on("click", show);
+      win.on("close", (event) => {
+        if (!quitting) {
+          event.preventDefault();
+          win.hide();
+        }
+      });
+    }
+    handle("snapshot", () => activity);
+    handle("retry", () => {
+      if (activity.error) {
+        failures = 0;
+        boot();
+      }
+    });
+    handle("login", () => {
+      if (activity.stage === 5 && !activity.account && !activity.error) {
+        boot(true);
+      }
+    });
+    handle("folder", async () => {
+      if (!fs.existsSync(root)) {
+        return false;
+      }
+      return (await shell.openPath(root)) === "";
+    });
+    handle("quit", () => {
+      void quit();
+    });
     handle("request", async (...args) => {
-      if (!gateway) throw new Error("Connect to OpenClaw first.");
+      if (!gateway || activity.stage !== 5 || activity.error) {
+        throw new Error("The engine is starting.");
+      }
+      if (args[0] === "send" && !activity.account) {
+        throw new Error("Sign in with ChatGPT first.");
+      }
       const [method, params] = buildRequest(...args);
       return gateway.request(method, params);
     });
-    win.once("ready-to-show", () => win.show());
-    win.loadFile(entry);
+    win.once("ready-to-show", show);
+    win.loadFile(entry).then(() => boot());
   });
   app.on("window-all-closed", () => {
-    disconnect();
-    app.quit();
+    if (!tray) {
+      void quit();
+    }
   });
 }

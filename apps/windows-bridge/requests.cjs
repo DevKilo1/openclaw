@@ -10,7 +10,9 @@ function allowedSession(key) {
 }
 
 function buildRequest(action, sessionKey, input, id) {
-  if (!allowedSession(sessionKey)) throw new Error("Invalid objective.");
+  if (!allowedSession(sessionKey)) {
+    throw new Error("Invalid objective.");
+  }
   switch (action) {
     case "history":
       return ["chat.history", { sessionKey, limit: 50 }];
@@ -25,15 +27,17 @@ function buildRequest(action, sessionKey, input, id) {
         input.length > 32000 ||
         typeof id !== "string" ||
         !uuid.test(id)
-      )
+      ) {
         throw new Error("Invalid message.");
+      }
       return [
         "chat.send",
         { sessionKey, message: input, idempotencyKey: id, deliver: false },
       ];
     case "stop":
-      if (typeof input !== "string" || !input.trim() || input.length > 256)
+      if (typeof input !== "string" || !input.trim() || input.length > 256) {
         throw new Error("Invalid run.");
+      }
       return ["chat.abort", { sessionKey, runId: input, userInitiated: true }];
     default:
       throw new Error("Unknown action.");

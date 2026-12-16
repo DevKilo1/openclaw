@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="164" height="314" viewBox="0 0 164 314">
+<rect width="164" height="314" fill="#191a1c"/>
+<g transform="translate(82 132)">
+<g fill="none" stroke="#393b40" stroke-width="1">
+<circle r="105"/><circle r="82"/><circle r="59"/><circle r="45"/>
+<path d="M0-95V95 M-96 0H96" stroke-dasharray="1 4"/>
+<circle r="69" stroke-dasharray="1 4"/>
+</g>
+<g transform="rotate(27) scale(1.48)">
+<path fill="#ffaf85" d="M0-27 6-7 23 0 6 6 0 27 -6 6 -23 0 -6-7Z"/>
+<path fill="#fff2e5" d="M0-27 0 0 -6-7ZM23 0 0 0 6-7ZM0 27 0 0 6 6ZM-23 0 0 0 -6 6Z"/>
+<circle r="3.8" fill="#191a1c"/>
+</g></g>
+<text x="82" y="266" text-anchor="middle" font-family="Open Sans" font-size="23" font-weight="600" fill="#f1f1ee">Bridge</text>
+</svg>

@@ -1,25 +1,54 @@
-# Bridge for Windows
+# OpenClaw Bridge for Windows
 
-Bridge is an experimental desktop chat and checklist client for a local OpenClaw Gateway. It runs in its own Electron window. It does not start a web server, install OpenClaw, or change gateway settings.
+Bridge is the Windows desktop entry point for this fork of OpenClaw. Opening Bridge prepares the engine, starts it on this computer and connects the desktop window. Start Bridge from the desktop or Start menu. You do not need to launch a separate gateway, paste a token or open a browser dashboard.
 
-## Try it
+## First launch
 
-Extract the whole Windows x64 archive. Start Bridge.exe and choose **Try a sample** for a simulated six-step objective. The sample starts two steps in. Choose Restart to see it from the beginning. No model or network connection is needed for the sample.
+1. Run the x64 installer as your regular Windows 10 or 11 user. Close older Bridge windows first. The installer includes Node, pnpm and Git for its own use. It leaves the system PATH alone.
+2. Leave the PC online and awake. Follow the five setup steps in the checklist. Bridge fetches a pinned commit of DevKilo1/openclaw, installs the locked packages and builds the runtime. This can take several minutes. Allow about 12 GB of free disk space for the initial build and caches.
+3. Choose **Sign in with ChatGPT** and follow OpenClaw's instructions in the separate sign-in window. Complete the account authorization on the official sign-in page. Keep sign-in codes private. Bridge restarts its engine and checks for the saved account. **Try a sample** runs an offline demonstration without a model.
+4. Send an objective. A first test could be “Create hello.txt in your workspace with one sentence. Read it back and tell me what it says.” Messages and relevant tool results go to the configured provider and can consume your plan allowance. This profile does not set up paid API fallback.
 
-## Use a real session
+## Daily use
 
-1. Start your own OpenClaw Gateway on this PC. This build targets protocol 4 and agent id `main`. Use a test instance with restricted tools and a test project for the first run.
-2. In Bridge, select **Connect OpenClaw**. Enter the loopback port (usually 18789) and your gateway token if required. Never enter a provider API key here. If OpenClaw asks to pair the device, review the device in OpenClaw, then reconnect.
-3. Start a new objective with Ctrl+N. Enter sends and Shift+Enter adds a line. Try asking for a short, read-only plan and a summary of a public README. Real work can consume your configured model allowance.
-4. The checked **Request checklist** option appends a short instruction asking the agent to use progress_card for substantial work. An agent may skip it or be unable to use it. Counts reflect reported steps, not time remaining or independently verified results. The refresh button reads the saved plan and history without prompting a model.
-5. Choose **Stop run** to request cancellation of the active run. Closing the app or disconnecting leaves the gateway responsible for any ongoing work. Reconnect and select a recent objective to reload its most recent 50 chat entries and saved checklist.
+- Ctrl+N starts an objective. Enter sends, Shift+Enter inserts a line. **Request checklist** asks the agent to record progress for substantial work. Checkmarks reflect what the agent reports. The refresh icon reloads history and the stored plan.
+- Closing the window keeps Bridge running in the Windows notification area. Reopen it from there or the desktop. **Stop run** requests cancellation. **Quit Bridge** stops the local engine and can interrupt active work. The app does not start automatically on Windows login.
+- Click **Local engine** and **Open data folder** to see the installation data. On startup Bridge reuses its existing build. If preparation fails, fix the reported problem and select **Retry setup**. A different, edited or unmanaged checkout will be left in place. The app never resets, stashes or auto-updates that checkout.
 
-## Scope and data
+## Storage and permissions
 
-Bridge connects only to 127.0.0.1 and requests operator read/write. The gateway's permissions, tools, billing and approval policies still apply. Bridge does not implement its own workspace sandbox or approval system. Handle any pending approvals through your trusted OpenClaw interface. Use separate new objectives for unrelated jobs.
+The installer writes program files under `%LOCALAPPDATA%\Programs\OpenClaw Bridge`. Bridge keeps the following under `%LOCALAPPDATA%\Bridge-harness`.
 
-A generated device identity and up to 50 recent titles per port (the first 64 characters of the initial message) are stored in the local Electron user profile. The gateway token is not saved by the app. Conversations and plans are held by OpenClaw. Avoid secrets in titles. To remove the device, revoke it in OpenClaw and clear the Bridge profile while the app is closed.
+| Folder | Purpose |
+| --- | --- |
+| src | Single Git checkout on custom, pinned to the packaged revision |
+| workspace | Default agent working directory |
+| profile | OpenClaw configuration, session data and sign-in state |
+| tool-home | Private package cache and build settings |
 
-## Development
+The default profile enables workspace file tools, session status and progress cards. Shell execution, browser control and elevated tools are disabled. This is an OpenClaw tool policy, not an operating system sandbox. Bridge never needs a copy of a separate project to start. An existing system OpenClaw installation is left alone. The gateway listens on loopback with a fresh token for each startup. Bridge asks for operator read and write access. It saves the device identity and up to 50 recent titles in Electron user data. Avoid secrets in prompts and titles.
 
-From this folder, use Node 24 to run `node --test gateway.test.cjs requests.test.cjs`. Start with `npx --yes electron@45.7.0 .` from a development shell. The renderer uses bundled files only. Gateway and IPC logic run outside the sandboxed renderer. To package manually, put this directory's contents under resources/app in the matching Electron distribution, remove its default_app.asar, preserve the accompanying licenses and name the executable Bridge.exe.
+To uninstall, quit Bridge and use Windows Installed apps. The uninstaller preserves the checkout, profile, workspace, cache and Electron user data. Protect those folders like other account data.
+
+## Development and packaging
+
+Use Node 24. From this directory run `node --test *.test.cjs` on Linux. Set `BRIDGE_TEST_ENGINE=1` to include the integration test after a root-level frozen pnpm install and `pnpm run build:runtime`. Tests use temporary profiles. For development set `BRIDGE_DEV_NODE` to the absolute path of Node and run Electron 45.7.0 on this directory. This uses the current repository and a development profile. Interactive sign-in targets the Windows installation.
+
+Package only from a published, clean revision of the custom branch. On a Linux builder use Node 24, @electron/asar 4.3.4, resedit 3.1.1, Python 3.11+, NSIS 3.11 with the amd64 Unicode stub, and 7-Zip. Keep packaging inputs and output outside the source tree. Use these Windows x64 archives, checking SHA-256 before extracting.
+
+| Archive | SHA-256 |
+| --- | --- |
+| electron-v45.7.0-win32-x64.zip | 911cf1d9f6f0af55971f53a3e316b5c22706eaba6c54095f976446932c3cfd82 |
+| node-v24.24.0-win-x64.zip | 97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc |
+| MinGit-2.56.1.2-64-bit.zip | e9a9cad9be796c049d2bf709aadb728d85615011675b8e0c67548bda66f30d28 |
+| @pnpm/exe.win32-x64 12.15.0 tarball | 330357f1c8227b90fb016d28713b024318c60ef06ef97aa38e81394823c47556 |
+
+Extract Electron into an empty payload, leaving out electron.exe and resources/default_app.asar. Place the contents of the Node directory under runtime, MinGit under runtime/git and pnpm.exe under runtime. Keep the pnpm license and third-party notices under runtime/pnpm-licenses. Include the repository LICENSE as OpenClaw-LICENSE.txt. Generate a Windows icon from bridge.png and a 164 by 314 pixel 24-bit BMP from installer/art.svg. Supply the generated files to the packaging tools.
+
+```sh
+node installer/package.cjs "$PAYLOAD" "$ELECTRON_EXE" "$ICON"
+python3 installer/build.py "$PAYLOAD" "$OUTPUT" --icon "$ICON" --art "$ART" --version 0.2.0
+python3 installer/verify.py "$PAYLOAD" "$OUTPUT"
+```
+
+Check first boot, sign-in, a real workspace task, tray behavior, warm restart and uninstall on Windows before distributing broadly.

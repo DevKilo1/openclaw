@@ -498,19 +498,11 @@ dialog p {
   line-height: 1.6;
   margin: 12px 0 17px;
 }
-dialog input {
-  display: block;
-  background: #18191b;
-  border: 1px solid #414247;
-  padding: 9px 12px;
-  width: 100%;
-  border-radius: 8px;
-  margin: 6px 0 15px;
-}
 .actions {
+  margin-top: 16px;
   justify-content: flex-end;
 }
-#disconnect {
+#quit {
   margin-right: auto;
 }
 @media (max-width: 1030px) {

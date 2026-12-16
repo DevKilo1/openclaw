@@ -15,7 +15,7 @@ const accepted = {
   policy: { tickIntervalMs: 15000 },
 };
 const challenge = { nonce: "challenge", ts: 123456789 };
-const event = (event, payload) => ({ type: "event", event, payload });
+const event = (name, payload) => ({ type: "event", event: name, payload });
 const reply = (req, payload) => ({
   type: "res",
   id: req.id,
@@ -29,9 +29,10 @@ function fixture(t) {
   const statuses = [];
   const sockets = [];
   const realSocket = globalThis.WebSocket;
-  globalThis.WebSocket = class {
+  globalThis.WebSocket = class extends EventTarget {
     sent = [];
     constructor(url) {
+      super();
       this.url = url;
       sockets.push(this);
     }
@@ -39,10 +40,12 @@ function fixture(t) {
       this.sent.push(JSON.parse(text));
     }
     receive(frame) {
-      this.onmessage({ data: JSON.stringify(frame) });
+      this.dispatchEvent(
+        new MessageEvent("message", { data: JSON.stringify(frame) }),
+      );
     }
     close() {
-      this.onclose();
+      this.dispatchEvent(new Event("close"));
     }
   };
   const gateway = createGateway({

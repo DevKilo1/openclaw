@@ -1,8 +1,8 @@
 {
   "name": "openclaw-bridge-desktop",
   "productName": "Bridge",
-  "version": "0.1.0",
-  "description": "Windows desktop client with an always-visible OpenClaw checklist",
+  "version": "0.2.0",
+  "description": "OpenClaw Bridge for Windows with an integrated local engine",
   "private": true,
   "main": "main.cjs",
   "license": "MIT",
